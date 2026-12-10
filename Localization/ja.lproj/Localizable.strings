@@ -1,0 +1,41 @@
+/* Menu bar & Reopen alert */
+"Chime is running in the menu bar" = "Chime はメニューバーで動作しています";
+"Click the bell icon in the menu bar to view unread Chatwork rooms." = "メニューバーのベルアイコンをクリックすると、Chatwork の未読ルームを確認できます。";
+"OK" = "OK";
+"Quit Chime" = "Chime を終了";
+
+/* Header & List */
+"Not updated yet" = "未取得";
+"%@ updated" = "%@ 更新";
+"unread room" = "未読ルーム";
+"unread rooms" = "未読ルーム";
+"Refresh now" = "今すぐ更新";
+"Settings" = "設定";
+"No unread messages" = "未読のメッセージはありません";
+"You're all caught up." = "すべてのメッセージを確認済みです。";
+"Just now" = "たった今";
+"Open Chatwork" = "Chatworkを開く";
+"Quit" = "終了";
+
+/* Settings */
+"Back" = "戻る";
+"Enter your Chatwork API token to get started." = "開始するには Chatwork API トークンを入力してください。";
+"Chatwork API Token" = "Chatwork API トークン";
+"API Token" = "API トークン";
+"Show token" = "トークンを表示";
+"Hide token" = "トークンを隠す";
+"Stored securely in macOS Keychain." = "macOS のキーチェーンに安全に保存されます。";
+"Save" = "保存";
+"Menu Bar Badge" = "メニューバーのバッジ";
+"Unread Messages" = "合計未読数";
+"Unread Rooms" = "未読ルーム数";
+"Open at Login" = "ログイン時に自動起動";
+
+/* Errors */
+"Please enter your Chatwork API token." = "Chatwork API トークンを入力してください。";
+"Invalid API token. Please check your token in Settings." = "API トークンが無効です。設定を確認してください。";
+"Rate limit exceeded. Will retry automatically." = "API のレート制限に達しました。次回自動で再試行します。";
+"Chatwork returned an error (HTTP %lld)." = "Chatwork からエラーが返されました（HTTP %lld）。";
+"Network error: %@" = "通信エラー: %@";
+"Unexpected response from Chatwork." = "Chatwork からの応答を読み取れませんでした。";
+"Keychain error (%d)." = "キーチェーンエラー（%d）。";
