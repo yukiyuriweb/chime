@@ -19,6 +19,9 @@ struct ChimeApp: App {
 private struct MenuBarLabel: View {
     @ObservedObject var store: MonitorStore
 
+    /// Chatwork brand red (#F03748)
+    private static let chatworkRed = NSColor(srgbRed: 0.941, green: 0.216, blue: 0.282, alpha: 1.0)
+
     private var symbolName: String {
         if store.hasAnyMention {
             return "bell.badge.fill"
@@ -30,11 +33,34 @@ private struct MenuBarLabel: View {
     }
 
     var body: some View {
-        Image(systemName: symbolName)
+        if store.badgeCount > 0, let coloredIcon = Self.tintedMenuBarIcon(symbolName: symbolName, color: Self.chatworkRed) {
+            Image(nsImage: coloredIcon)
+        } else {
+            Image(systemName: symbolName)
+        }
         if let badgeText = store.menuBarBadgeText {
             Text(badgeText)
                 .monospacedDigit()
         }
+    }
+
+    /// Renders a non-template NSImage so macOS menu bar preserves the brand red color.
+    private static func tintedMenuBarIcon(symbolName: String, color: NSColor) -> NSImage? {
+        let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [color, color]))
+        guard let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config)
+        else {
+            return nil
+        }
+
+        let size = symbol.size
+        let rendered = NSImage(size: size, flipped: false) { rect in
+            symbol.draw(in: rect)
+            return true
+        }
+        rendered.isTemplate = false
+        return rendered
     }
 }
 
