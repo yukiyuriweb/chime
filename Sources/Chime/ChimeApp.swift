@@ -35,6 +35,8 @@ private struct MenuBarLabel: View {
     var body: some View {
         if store.badgeCount > 0, let coloredIcon = Self.tintedMenuBarIcon(symbolName: symbolName, color: Self.chatworkRed) {
             Image(nsImage: coloredIcon)
+        } else if let dimmedIcon = Self.dimmedTemplateIcon(symbolName: symbolName, alpha: 0.38) {
+            Image(nsImage: dimmedIcon)
         } else {
             Image(systemName: symbolName)
         }
@@ -42,6 +44,23 @@ private struct MenuBarLabel: View {
             Text(badgeText)
                 .monospacedDigit()
         }
+    }
+
+    /// Renders a subtle translucent template icon when there are no unread messages.
+    private static func dimmedTemplateIcon(symbolName: String, alpha: CGFloat) -> NSImage? {
+        let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+        guard let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config)
+        else {
+            return nil
+        }
+
+        let rendered = NSImage(size: symbol.size, flipped: false) { rect in
+            symbol.draw(in: rect, from: .zero, operation: .sourceOver, fraction: alpha)
+            return true
+        }
+        rendered.isTemplate = true
+        return rendered
     }
 
     /// Renders a non-template NSImage so macOS menu bar preserves the brand red color.
