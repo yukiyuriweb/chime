@@ -8,8 +8,10 @@ final class MonitorStore: ObservableObject {
     static let pollIntervalSeconds: UInt64 = 60
     static let manualRefreshCooldownSeconds: UInt64 = 5
     static let wakeDelaySeconds: UInt64 = 2
+    static let maxPreviewFetchPerRefresh = 20
 
     @Published private(set) var unreadRooms: [ChatworkRoom] = []
+    @Published private(set) var messagePreviews: [Int: MessagePreview] = [:]
     @Published private(set) var lastUpdated: Date?
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
@@ -183,14 +185,51 @@ final class MonitorStore: ObservableObject {
         do {
             let rooms = try await apiClient.fetchRooms(token: token)
             guard generation == refreshGeneration else { return }
-            unreadRooms = ChatworkRoom.unreadSorted(rooms)
+            let sortedUnread = ChatworkRoom.unreadSorted(rooms)
+            unreadRooms = sortedUnread
             lastUpdated = Date()
             errorMessage = nil
+
+            let unreadIds = Set(sortedUnread.map(\.roomId))
+            messagePreviews = messagePreviews.filter { unreadIds.contains($0.key) }
+
+            await refreshPreviews(for: sortedUnread, token: token, generation: generation)
         } catch is CancellationError {
             // Cancelled by shutdown or a superseding refresh; not a user-facing error.
         } catch {
             guard generation == refreshGeneration else { return }
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func refreshPreviews(
+        for rooms: [ChatworkRoom],
+        token: String,
+        generation: Int
+    ) async {
+        let roomsToFetch = rooms
+            .filter { messagePreviews[$0.roomId]?.lastUpdateTime != $0.lastUpdateTime }
+            .prefix(Self.maxPreviewFetchPerRefresh)
+
+        for room in roomsToFetch {
+            guard generation == refreshGeneration, !Task.isCancelled else { return }
+            do {
+                if let message = try await apiClient.fetchLatestMessage(roomId: room.roomId, token: token) {
+                    guard generation == refreshGeneration else { return }
+                    let preview = MessagePreview(message: message, lastUpdateTime: room.lastUpdateTime)
+                    if !preview.body.isEmpty {
+                        messagePreviews[room.roomId] = preview
+                    }
+                }
+            } catch ChatworkAPIError.rateLimited, ChatworkAPIError.unauthorized {
+                // Stop fetching further previews for this refresh cycle to avoid exhausting quota.
+                return
+            } catch is CancellationError {
+                return
+            } catch {
+                // Keep room list intact even if a single room's preview fails to load.
+                continue
+            }
         }
     }
 
@@ -206,6 +245,7 @@ final class MonitorStore: ObservableObject {
             try tokenStore.saveToken(trimmed)
             hasToken = true
             errorMessage = nil
+            messagePreviews = [:]
             showingSettings = false
             await performRefresh(supersedingInFlight: true)
             return nil

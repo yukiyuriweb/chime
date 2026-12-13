@@ -58,6 +58,79 @@ struct ChatworkMe: Codable, Equatable, Sendable {
     }
 }
 
+struct ChatworkMessageAccount: Codable, Equatable, Sendable {
+    let accountId: Int
+    let name: String
+    let avatarImageURL: String?
+
+    enum CodingKeys: String, CodingKey {
+        case accountId = "account_id"
+        case name
+        case avatarImageURL = "avatar_image_url"
+    }
+}
+
+struct ChatworkMessage: Codable, Identifiable, Equatable, Sendable {
+    let messageId: String
+    let account: ChatworkMessageAccount
+    let body: String
+    let sendTime: TimeInterval
+    let updateTime: TimeInterval
+
+    var id: String { messageId }
+
+    enum CodingKeys: String, CodingKey {
+        case messageId = "message_id"
+        case account
+        case body
+        case sendTime = "send_time"
+        case updateTime = "update_time"
+    }
+}
+
+struct MessagePreview: Equatable, Sendable {
+    let senderName: String
+    let body: String
+    let lastUpdateTime: TimeInterval
+
+    init(senderName: String, body: String, lastUpdateTime: TimeInterval) {
+        self.senderName = senderName
+        self.body = body
+        self.lastUpdateTime = lastUpdateTime
+    }
+
+    init(message: ChatworkMessage, lastUpdateTime: TimeInterval) {
+        self.senderName = message.account.name
+        self.body = Self.formatBody(message.body)
+        self.lastUpdateTime = lastUpdateTime
+    }
+
+    /// Strips Chatwork markup tags and collapses excess blank lines for compact preview display.
+    static func formatBody(_ raw: String) -> String {
+        var text = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+
+        // Replace [toall] with a readable label.
+        text = text.replacingOccurrences(of: "[toall]", with: "TO ALL")
+
+        // Remove Chatwork markup tags such as [To:123], [rp aid=1 to=2-3], [qtmeta ...], [info], [/info], etc.
+        let tagPattern = #"\[(?:/?(?:info|title|code|qt|hr|download|preview)|To:\d+|rp\s+[^\]]+|qtmeta\s+[^\]]+|picon(?:name)?:\d+|download:\d+|preview\s+[^\]]+)\]"#
+        if let regex = try? NSRegularExpression(pattern: tagPattern, options: []) {
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
+        }
+
+        // Trim each line and drop empty lines so the first 2-3 lines carry actual content.
+        let lines = text
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+
+        return lines.joined(separator: "\n")
+    }
+}
+
 enum BadgeCountMode: String, CaseIterable, Identifiable, Sendable {
     case unreadMessages
     case unreadRooms

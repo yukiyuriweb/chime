@@ -29,6 +29,13 @@ enum ChatworkAPIError: LocalizedError, Equatable, Sendable {
 protocol ChatworkAPIClientProtocol: Sendable {
     func validateToken(_ token: String) async throws -> ChatworkMe
     func fetchRooms(token: String) async throws -> [ChatworkRoom]
+    func fetchLatestMessage(roomId: Int, token: String) async throws -> ChatworkMessage?
+}
+
+extension ChatworkAPIClientProtocol {
+    func fetchLatestMessage(roomId: Int, token: String) async throws -> ChatworkMessage? {
+        nil
+    }
 }
 
 struct ChatworkAPIClient: ChatworkAPIClientProtocol {
@@ -68,8 +75,38 @@ struct ChatworkAPIClient: ChatworkAPIClientProtocol {
         }
     }
 
-    private func request(path: String, token: String) async throws -> Data {
-        let url = baseURL.appendingPathComponent(path)
+    func fetchLatestMessage(roomId: Int, token: String) async throws -> ChatworkMessage? {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw ChatworkAPIError.emptyToken }
+        let data = try await request(
+            path: "rooms/\(roomId)/messages",
+            queryItems: [URLQueryItem(name: "force", value: "1")],
+            token: trimmed
+        )
+        // Chatwork returns 204 No Content when there are no messages.
+        if data.isEmpty {
+            return nil
+        }
+        do {
+            let messages = try JSONDecoder().decode([ChatworkMessage].self, from: data)
+            return messages.last
+        } catch {
+            throw ChatworkAPIError.invalidResponse
+        }
+    }
+
+    private func request(
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        token: String
+    ) async throws -> Data {
+        var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
+        if !queryItems.isEmpty {
+            components?.queryItems = queryItems
+        }
+        guard let url = components?.url else {
+            throw ChatworkAPIError.invalidResponse
+        }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.setValue(token, forHTTPHeaderField: "x-chatworktoken")
