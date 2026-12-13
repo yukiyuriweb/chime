@@ -21,6 +21,7 @@ struct PanelView: View {
 
                     RoomsCard(
                         rooms: store.unreadRooms,
+                        previews: store.messagePreviews,
                         hasLoaded: store.lastUpdated != nil,
                         isLoading: store.isLoading
                     ) { room in
@@ -35,7 +36,7 @@ struct PanelView: View {
             }
         }
         .padding(12)
-        .frame(width: 360)
+        .frame(width: 380)
         .animation(.smooth(duration: 0.2), value: store.showingSettings)
         .animation(.smooth(duration: 0.2), value: store.errorMessage)
     }
@@ -181,9 +182,13 @@ private struct ErrorBannerCard: View {
 
 private struct RoomsCard: View {
     let rooms: [ChatworkRoom]
+    let previews: [Int: MessagePreview]
     let hasLoaded: Bool
     let isLoading: Bool
     let onSelect: (ChatworkRoom) -> Void
+    @State private var listContentHeight: CGFloat = 0
+
+    private static let maxListHeight: CGFloat = 440
 
     var body: some View {
         Group {
@@ -215,17 +220,24 @@ private struct RoomsCard: View {
                 .padding(.vertical, 24)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 2) {
+                    VStack(spacing: 4) {
                         ForEach(rooms) { room in
-                            RoomRow(room: room) {
+                            RoomRow(room: room, preview: previews[room.roomId]) {
                                 onSelect(room)
                             }
                         }
                     }
                     .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.size.height
+                    } action: { newHeight in
+                        listContentHeight = newHeight
+                    }
                 }
                 .scrollIndicators(.never)
-                .frame(maxHeight: 380)
+                .frame(height: listContentHeight > 0 ? min(listContentHeight, Self.maxListHeight) : nil)
+                .frame(maxHeight: Self.maxListHeight)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -235,56 +247,86 @@ private struct RoomsCard: View {
 
 private struct RoomRow: View {
     let room: ChatworkRoom
+    let preview: MessagePreview?
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
                 RoomAvatar(url: room.iconURL, roomType: room.type)
+                    .padding(.top, 2)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(room.name)
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .center, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(room.name)
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
 
-                    Text(RelativeTimeFormatter.string(from: room.lastUpdateDate))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                            HStack(spacing: 4) {
+                                if let preview, room.type != "direct", !preview.senderName.isEmpty {
+                                    Text(preview.senderName)
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    Text("·")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
 
-                Spacer(minLength: 6)
+                                Text(RelativeTimeFormatter.string(from: room.lastUpdateDate))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
 
-                HStack(spacing: 5) {
-                    if room.hasMention {
-                        Text("To")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .glassEffect(.regular.tint(.red.opacity(0.78)), in: .capsule)
+                        Spacer(minLength: 4)
+
+                        HStack(spacing: 5) {
+                            if room.hasMention {
+                                Text("To")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .glassEffect(.regular.tint(.red.opacity(0.78)), in: .capsule)
+                            }
+
+                            Text("\(room.unreadNum)")
+                                .font(.system(.caption, design: .rounded).weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(room.hasMention ? .white : .primary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule().fill(
+                                        room.hasMention
+                                            ? AnyShapeStyle(Color.orange.opacity(0.85))
+                                            : AnyShapeStyle(.primary.opacity(0.12))
+                                    )
+                                )
+                        }
                     }
 
-                    Text("\(room.unreadNum)")
-                        .font(.system(.caption, design: .rounded).weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(room.hasMention ? .white : .primary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule().fill(
-                                room.hasMention
-                                    ? AnyShapeStyle(Color.orange.opacity(0.85))
-                                    : AnyShapeStyle(.primary.opacity(0.12))
-                            )
-                        )
+                    if let preview, !preview.body.isEmpty {
+                        Text(preview.body)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                            .truncationMode(.tail)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 7)
+            .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: 12)
                     .fill(.primary.opacity(hovering ? 0.08 : 0))

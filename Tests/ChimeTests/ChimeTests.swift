@@ -66,6 +66,7 @@ func isolatedDefaults() -> UserDefaults {
 struct MockAPIClient: ChatworkAPIClientProtocol {
     var roomsResult: Result<[ChatworkRoom], Error> = .success([])
     var meResult: Result<ChatworkMe, Error> = .success(ChatworkMe(accountId: 1, name: "Tester"))
+    var messagesByRoom: [Int: Result<ChatworkMessage?, Error>] = [:]
 
     func validateToken(_ token: String) async throws -> ChatworkMe {
         try meResult.get()
@@ -73,6 +74,38 @@ struct MockAPIClient: ChatworkAPIClientProtocol {
 
     func fetchRooms(token: String) async throws -> [ChatworkRoom] {
         try roomsResult.get()
+    }
+
+    func fetchLatestMessage(roomId: Int, token: String) async throws -> ChatworkMessage? {
+        guard let result = messagesByRoom[roomId] else { return nil }
+        return try result.get()
+    }
+}
+
+final class CountingPreviewAPIClient: ChatworkAPIClientProtocol, @unchecked Sendable {
+    private let lock = NSLock()
+    var rooms: [ChatworkRoom]
+    var messageByRoom: [Int: ChatworkMessage]
+    private(set) var fetchCountByRoom: [Int: Int] = [:]
+
+    init(rooms: [ChatworkRoom], messageByRoom: [Int: ChatworkMessage]) {
+        self.rooms = rooms
+        self.messageByRoom = messageByRoom
+    }
+
+    func validateToken(_ token: String) async throws -> ChatworkMe {
+        ChatworkMe(accountId: 1, name: "Tester")
+    }
+
+    func fetchRooms(token: String) async throws -> [ChatworkRoom] {
+        lock.withLock { rooms }
+    }
+
+    func fetchLatestMessage(roomId: Int, token: String) async throws -> ChatworkMessage? {
+        lock.withLock {
+            fetchCountByRoom[roomId, default: 0] += 1
+            return messageByRoom[roomId]
+        }
     }
 }
 
@@ -225,6 +258,107 @@ struct ChimeTests {
         } catch {
             #expect(error is CancellationError)
         }
+    }
+
+    @Test("Formats Chatwork message body by stripping markup tags and blank lines")
+    func messagePreviewFormatting() {
+        let raw = """
+        [To:12345]山田 太郎さん
+
+        [info][title]お知らせ[/title]
+        本日の定例は15時からです。
+        [/info]
+        """
+        let formatted = MessagePreview.formatBody(raw)
+        #expect(formatted == "山田 太郎さん\nお知らせ\n本日の定例は15時からです。")
+
+        let replyRaw = "[rp aid=12 to=34-56]佐藤さん\n[toall] 確認お願いします"
+        #expect(MessagePreview.formatBody(replyRaw) == "佐藤さん\nTO ALL 確認お願いします")
+    }
+
+    @MainActor
+    @Test("Fetches and caches message previews by lastUpdateTime and prunes read rooms")
+    func messagePreviewCaching() async {
+        let room1 = ChatworkRoom(roomId: 10, name: "General", type: "group", unreadNum: 2, mentionNum: 0, iconPath: nil, lastUpdateTime: 100)
+        let msg1 = ChatworkMessage(
+            messageId: "1",
+            account: ChatworkMessageAccount(accountId: 9, name: "Alice", avatarImageURL: nil),
+            body: "[To:1]お疲れ様です\n確認お願いします。",
+            sendTime: 100,
+            updateTime: 0
+        )
+        let client = CountingPreviewAPIClient(rooms: [room1], messageByRoom: [10: msg1])
+        let store = MonitorStore(
+            apiClient: client,
+            tokenStore: MockTokenStore(token: "dummy-token"),
+            defaults: isolatedDefaults(),
+            startAutomatically: false
+        )
+
+        await store.refresh()
+        #expect(store.messagePreviews[10]?.senderName == "Alice")
+        #expect(store.messagePreviews[10]?.body == "お疲れ様です\n確認お願いします。")
+        #expect(client.fetchCountByRoom[10] == 1)
+
+        // Second refresh with same lastUpdateTime uses cached preview.
+        await store.refresh()
+        #expect(client.fetchCountByRoom[10] == 1)
+
+        // Updated lastUpdateTime triggers a fresh fetch.
+        client.rooms = [ChatworkRoom(roomId: 10, name: "General", type: "group", unreadNum: 3, mentionNum: 0, iconPath: nil, lastUpdateTime: 200)]
+        client.messageByRoom[10] = ChatworkMessage(
+            messageId: "2",
+            account: ChatworkMessageAccount(accountId: 9, name: "Alice", avatarImageURL: nil),
+            body: "追記です",
+            sendTime: 200,
+            updateTime: 0
+        )
+        await store.refresh()
+        #expect(client.fetchCountByRoom[10] == 2)
+        #expect(store.messagePreviews[10]?.body == "追記です")
+
+        // Tag-only message updates cache to empty preview and avoids repeated refetch.
+        client.rooms = [ChatworkRoom(roomId: 10, name: "General", type: "group", unreadNum: 4, mentionNum: 0, iconPath: nil, lastUpdateTime: 300)]
+        client.messageByRoom[10] = ChatworkMessage(
+            messageId: "3",
+            account: ChatworkMessageAccount(accountId: 9, name: "Alice", avatarImageURL: nil),
+            body: "[preview id=123 ht=150]",
+            sendTime: 300,
+            updateTime: 0
+        )
+        await store.refresh()
+        #expect(client.fetchCountByRoom[10] == 3)
+        #expect(store.messagePreviews[10]?.body == "")
+        #expect(store.messagePreviews[10]?.senderName == "")
+
+        await store.refresh()
+        #expect(client.fetchCountByRoom[10] == 3)
+
+        // When room is read, its preview is pruned.
+        client.rooms = []
+        await store.refresh()
+        #expect(store.messagePreviews.isEmpty)
+    }
+
+    @MainActor
+    @Test("Preview fetch failure does not break room list or surface error banner")
+    func previewFailureNonFatal() async {
+        let rooms = [
+            ChatworkRoom(roomId: 1, name: "Room A", type: "group", unreadNum: 1, mentionNum: 0, iconPath: nil, lastUpdateTime: 100),
+        ]
+        let store = MonitorStore(
+            apiClient: MockAPIClient(
+                roomsResult: .success(rooms),
+                messagesByRoom: [1: .failure(ChatworkAPIError.rateLimited)]
+            ),
+            tokenStore: MockTokenStore(token: "dummy-token"),
+            defaults: isolatedDefaults(),
+            startAutomatically: false
+        )
+        await store.refresh()
+        #expect(store.unreadRooms.map(\.roomId) == [1])
+        #expect(store.messagePreviews.isEmpty)
+        #expect(store.errorMessage == nil)
     }
 }
 
