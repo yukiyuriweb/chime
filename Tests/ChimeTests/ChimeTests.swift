@@ -1,12 +1,66 @@
 import Foundation
+import Security
 import Testing
 @testable import Chime
 
 struct MockTokenStore: TokenStoring {
     let token: String?
-    func loadToken() -> String? { token }
+    func loadToken() throws -> String? { token }
     func saveToken(_ token: String) throws {}
     func deleteToken() throws {}
+}
+
+/// A token store whose read fails, like a locked keychain right after wake.
+struct FailingTokenStore: TokenStoring {
+    func loadToken() throws -> String? { throw KeychainError.unhandledStatus(errSecInteractionNotAllowed) }
+    func saveToken(_ token: String) throws {}
+    func deleteToken() throws {}
+}
+
+final class MutableTokenStore: TokenStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var token: String?
+    init(token: String?) { self.token = token }
+    func loadToken() throws -> String? { lock.withLock { token } }
+    func saveToken(_ token: String) throws { lock.withLock { self.token = token } }
+    func deleteToken() throws { lock.withLock { token = nil } }
+}
+
+actor Gate {
+    private var opened = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    func wait() async {
+        if opened { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+    func open() {
+        opened = true
+        waiters.forEach { $0.resume() }
+        waiters = []
+    }
+}
+
+/// Returns `oldResult` for the "old" token only after `gate` opens; any other token gets `newRooms` immediately.
+struct GatedAPIClient: ChatworkAPIClientProtocol {
+    let gate: Gate
+    let oldResult: Result<[ChatworkRoom], Error>
+    let newRooms: [ChatworkRoom]
+
+    func validateToken(_ token: String) async throws -> ChatworkMe {
+        ChatworkMe(accountId: 1, name: "Tester")
+    }
+
+    func fetchRooms(token: String) async throws -> [ChatworkRoom] {
+        if token == "old" {
+            await gate.wait()
+            return try oldResult.get()
+        }
+        return newRooms
+    }
+}
+
+func isolatedDefaults() -> UserDefaults {
+    UserDefaults(suiteName: "ChimeTests-\(UUID().uuidString)")!
 }
 
 struct MockAPIClient: ChatworkAPIClientProtocol {
@@ -54,6 +108,7 @@ struct ChimeTests {
         let store = MonitorStore(
             apiClient: MockAPIClient(roomsResult: .success(rooms)),
             tokenStore: MockTokenStore(token: "dummy-token"),
+            defaults: isolatedDefaults(),
             startAutomatically: false
         )
         await store.refresh()
@@ -71,6 +126,7 @@ struct ChimeTests {
         let store = MonitorStore(
             apiClient: MockAPIClient(roomsResult: .success([])),
             tokenStore: MockTokenStore(token: "dummy-token"),
+            defaults: isolatedDefaults(),
             startAutomatically: false
         )
         await store.refresh()
@@ -86,6 +142,7 @@ struct ChimeTests {
         let store = MonitorStore(
             apiClient: MockAPIClient(),
             tokenStore: MockTokenStore(token: nil),
+            defaults: isolatedDefaults(),
             startAutomatically: false
         )
         #expect(store.hasToken == false)
@@ -98,9 +155,93 @@ struct ChimeTests {
         let store = MonitorStore(
             apiClient: MockAPIClient(roomsResult: .failure(ChatworkAPIError.rateLimited)),
             tokenStore: MockTokenStore(token: "dummy-token"),
+            defaults: isolatedDefaults(),
             startAutomatically: false
         )
         await store.refresh()
         #expect(store.errorMessage != nil)
+    }
+
+    @MainActor
+    @Test("A keychain read error keeps the token state and surfaces the error")
+    func keychainReadError() async {
+        let store = MonitorStore(
+            apiClient: MockAPIClient(),
+            tokenStore: FailingTokenStore(),
+            defaults: isolatedDefaults(),
+            startAutomatically: false
+        )
+        #expect(store.hasToken == true)
+        await store.refresh()
+        #expect(store.hasToken == true)
+        #expect(store.errorMessage != nil)
+    }
+
+    @MainActor
+    @Test("Saving a new token refreshes with it and discards the in-flight result for the old token")
+    func tokenChangeDuringRefresh() async {
+        let newRooms = [ChatworkRoom(roomId: 2, name: "New", type: "group", unreadNum: 2, mentionNum: 0, iconPath: nil, lastUpdateTime: 2)]
+        let gate = Gate()
+        let store = MonitorStore(
+            apiClient: GatedAPIClient(gate: gate, oldResult: .failure(ChatworkAPIError.unauthorized), newRooms: newRooms),
+            tokenStore: MutableTokenStore(token: "old"),
+            defaults: isolatedDefaults(),
+            startAutomatically: false
+        )
+
+        let oldRefresh = Task { await store.refresh() }
+        while !store.isLoading { await Task.yield() }
+
+        let error = await store.saveAndValidateToken("new")
+        #expect(error == nil)
+        #expect(store.unreadRooms.map(\.roomId) == [2])
+
+        await gate.open()
+        await oldRefresh.value
+        #expect(store.unreadRooms.map(\.roomId) == [2])
+        #expect(store.errorMessage == nil)
+        #expect(store.isLoading == false)
+    }
+
+    @MainActor
+    @Test("Cancellation is not reported as an error")
+    func cancellationIgnored() async {
+        let store = MonitorStore(
+            apiClient: MockAPIClient(roomsResult: .failure(CancellationError())),
+            tokenStore: MockTokenStore(token: "dummy-token"),
+            defaults: isolatedDefaults(),
+            startAutomatically: false
+        )
+        await store.refresh()
+        #expect(store.errorMessage == nil)
+    }
+
+    @Test("A cancelled URL request surfaces as CancellationError, not a network error")
+    func apiCancellation() async {
+        let client = ChatworkAPIClient(session: CancellingURLSession.make())
+        do {
+            _ = try await client.fetchRooms(token: "dummy-token")
+            Issue.record("Expected an error")
+        } catch {
+            #expect(error is CancellationError)
+        }
+    }
+}
+
+/// URLProtocol that fails every request with URLError(.cancelled).
+final class CancellingURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        client?.urlProtocol(self, didFailWithError: URLError(.cancelled))
+    }
+    override func stopLoading() {}
+}
+
+enum CancellingURLSession {
+    static func make() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CancellingURLProtocol.self]
+        return URLSession(configuration: config)
     }
 }

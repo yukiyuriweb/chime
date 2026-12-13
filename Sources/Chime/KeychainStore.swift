@@ -2,7 +2,8 @@ import Foundation
 import Security
 
 protocol TokenStoring: Sendable {
-    func loadToken() -> String?
+    /// Returns nil when no token is stored; throws when the keychain cannot be read (e.g. while locked).
+    func loadToken() throws -> String?
     func saveToken(_ token: String) throws
     func deleteToken() throws
 }
@@ -30,7 +31,7 @@ struct KeychainStore: TokenStoring {
         self.account = account
     }
 
-    func loadToken() -> String? {
+    func loadToken() throws -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -40,10 +41,15 @@ struct KeychainStore: TokenStoring {
         ]
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess, let data = result as? Data else {
+        switch status {
+        case errSecSuccess:
+            guard let data = result as? Data else { return nil }
+            return String(data: data, encoding: .utf8)
+        case errSecItemNotFound:
             return nil
+        default:
+            throw KeychainError.unhandledStatus(status)
         }
-        return String(data: data, encoding: .utf8)
     }
 
     func saveToken(_ token: String) throws {

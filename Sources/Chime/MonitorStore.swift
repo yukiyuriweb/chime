@@ -16,7 +16,7 @@ final class MonitorStore: ObservableObject {
     @Published private(set) var hasToken: Bool
     @Published private(set) var isManualRefreshCoolingDown = false
     @Published var showingSettings: Bool
-    @AppStorage("badgeCountMode") var badgeCountModeRaw: String = BadgeCountMode.unreadMessages.rawValue
+    @AppStorage var badgeCountModeRaw: String
 
     private let apiClient: any ChatworkAPIClientProtocol
     private let tokenStore: any TokenStoring
@@ -24,15 +24,30 @@ final class MonitorStore: ObservableObject {
     private var cooldownTask: Task<Void, Never>?
     private var wakeTask: Task<Void, Never>?
     private var wakeObserver: AnyCancellable?
+    /// Bumped whenever a refresh starts; a refresh whose generation is no longer current discards its result.
+    private var refreshGeneration = 0
 
     init(
         apiClient: any ChatworkAPIClientProtocol = ChatworkAPIClient(),
         tokenStore: any TokenStoring = KeychainStore(),
+        defaults: UserDefaults = .standard,
         startAutomatically: Bool = true
     ) {
         self.apiClient = apiClient
         self.tokenStore = tokenStore
-        let tokenExists = tokenStore.loadToken()?.isEmpty == false
+        self._badgeCountModeRaw = AppStorage(
+            wrappedValue: BadgeCountMode.unreadMessages.rawValue,
+            "badgeCountMode",
+            store: defaults
+        )
+        let tokenExists: Bool
+        do {
+            tokenExists = try tokenStore.loadToken()?.isEmpty == false
+        } catch {
+            // The keychain may be temporarily unreadable (e.g. locked); assume the token is
+            // still there so polling continues and the next refresh reports the error.
+            tokenExists = true
+        }
         self.hasToken = tokenExists
         self.showingSettings = !tokenExists
 
@@ -77,7 +92,7 @@ final class MonitorStore: ObservableObject {
     }
 
     func currentToken() -> String {
-        tokenStore.loadToken() ?? ""
+        (try? tokenStore.loadToken()) ?? ""
     }
 
     func startMonitoring() {
@@ -135,21 +150,46 @@ final class MonitorStore: ObservableObject {
     }
 
     func refresh() async {
-        guard !isLoading else { return }
-        guard let token = tokenStore.loadToken(), !token.isEmpty else {
-            hasToken = false
+        await performRefresh(supersedingInFlight: false)
+    }
+
+    /// With `supersedingInFlight`, starts even while another refresh is running and makes
+    /// that one discard its result (used after the token changes).
+    private func performRefresh(supersedingInFlight: Bool) async {
+        guard supersedingInFlight || !isLoading else { return }
+
+        let token: String
+        do {
+            guard let stored = try tokenStore.loadToken(), !stored.isEmpty else {
+                hasToken = false
+                showingSettings = true
+                return
+            }
+            token = stored
+        } catch {
+            errorMessage = error.localizedDescription
             return
         }
 
+        refreshGeneration += 1
+        let generation = refreshGeneration
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            if generation == refreshGeneration {
+                isLoading = false
+            }
+        }
 
         do {
             let rooms = try await apiClient.fetchRooms(token: token)
+            guard generation == refreshGeneration else { return }
             unreadRooms = ChatworkRoom.unreadSorted(rooms)
             lastUpdated = Date()
             errorMessage = nil
+        } catch is CancellationError {
+            // Cancelled by shutdown or a superseding refresh; not a user-facing error.
         } catch {
+            guard generation == refreshGeneration else { return }
             errorMessage = error.localizedDescription
         }
     }
@@ -167,7 +207,7 @@ final class MonitorStore: ObservableObject {
             hasToken = true
             errorMessage = nil
             showingSettings = false
-            await refresh()
+            await performRefresh(supersedingInFlight: true)
             return nil
         } catch {
             return error.localizedDescription

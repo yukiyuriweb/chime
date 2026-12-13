@@ -13,6 +13,9 @@
 "Settings" = "設定";
 "No unread messages" = "未読のメッセージはありません";
 "You're all caught up." = "すべてのメッセージを確認済みです。";
+"Loading unread rooms…" = "未読ルームを取得しています…";
+"Unread rooms not loaded" = "未読ルームを取得できていません";
+"They will appear after the next successful refresh." = "次に更新できたときに表示されます。";
 "Just now" = "たった今";
 "Open Chatwork" = "Chatworkを開く";
 "Quit" = "終了";

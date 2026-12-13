@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var revealToken = false
     @State private var isValidating = false
     @State private var validationError: String?
+    @State private var loginItemError: String?
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
 
     var body: some View {
@@ -20,6 +21,7 @@ struct SettingsView: View {
             tokenInput = store.currentToken()
             openAtLogin = SMAppService.mainApp.status == .enabled
             validationError = nil
+            loginItemError = nil
         }
     }
 
@@ -148,6 +150,7 @@ struct SettingsView: View {
             Toggle("Open at Login", isOn: Binding(
                 get: { openAtLogin },
                 set: { enabled in
+                    loginItemError = nil
                     do {
                         if enabled {
                             try SMAppService.mainApp.register()
@@ -155,13 +158,25 @@ struct SettingsView: View {
                             try SMAppService.mainApp.unregister()
                         }
                     } catch {
-                        validationError = error.localizedDescription
+                        loginItemError = error.localizedDescription
                     }
                     openAtLogin = SMAppService.mainApp.status == .enabled
                 }
             ))
             .toggleStyle(.switch)
             .font(.callout)
+
+            if let loginItemError {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                    Text(loginItemError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

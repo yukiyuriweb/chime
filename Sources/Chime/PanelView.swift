@@ -19,7 +19,11 @@ struct PanelView: View {
                             .transition(.opacity.combined(with: .move(edge: .top)))
                     }
 
-                    RoomsCard(rooms: store.unreadRooms) { room in
+                    RoomsCard(
+                        rooms: store.unreadRooms,
+                        hasLoaded: store.lastUpdated != nil,
+                        isLoading: store.isLoading
+                    ) { room in
                         openRoom(room)
                     }
                 }
@@ -177,11 +181,31 @@ private struct ErrorBannerCard: View {
 
 private struct RoomsCard: View {
     let rooms: [ChatworkRoom]
+    let hasLoaded: Bool
+    let isLoading: Bool
     let onSelect: (ChatworkRoom) -> Void
 
     var body: some View {
         Group {
-            if rooms.isEmpty {
+            if !hasLoaded && rooms.isEmpty {
+                // Nothing fetched yet: don't claim the user is caught up.
+                Group {
+                    if isLoading {
+                        ProgressView("Loading unread rooms…")
+                            .controlSize(.small)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ContentUnavailableView {
+                            Label("Unread rooms not loaded", systemImage: "tray")
+                        } description: {
+                            Text("They will appear after the next successful refresh.")
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+            } else if rooms.isEmpty {
                 ContentUnavailableView {
                     Label("No unread messages", systemImage: "checkmark.circle")
                 } description: {
