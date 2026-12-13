@@ -214,12 +214,17 @@ final class MonitorStore: ObservableObject {
         for room in roomsToFetch {
             guard generation == refreshGeneration, !Task.isCancelled else { return }
             do {
-                if let message = try await apiClient.fetchLatestMessage(roomId: room.roomId, token: token) {
-                    guard generation == refreshGeneration else { return }
-                    let preview = MessagePreview(message: message, lastUpdateTime: room.lastUpdateTime)
-                    if !preview.body.isEmpty {
-                        messagePreviews[room.roomId] = preview
-                    }
+                let message = try await apiClient.fetchLatestMessage(roomId: room.roomId, token: token)
+                guard generation == refreshGeneration else { return }
+                let preview = message.map { MessagePreview(message: $0, lastUpdateTime: room.lastUpdateTime) }
+                if let preview, !preview.body.isEmpty {
+                    messagePreviews[room.roomId] = preview
+                } else {
+                    messagePreviews[room.roomId] = MessagePreview(
+                        senderName: "",
+                        body: "",
+                        lastUpdateTime: room.lastUpdateTime
+                    )
                 }
             } catch ChatworkAPIError.rateLimited, ChatworkAPIError.unauthorized {
                 // Stop fetching further previews for this refresh cycle to avoid exhausting quota.

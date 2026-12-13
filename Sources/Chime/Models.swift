@@ -105,6 +105,11 @@ struct MessagePreview: Equatable, Sendable {
         self.lastUpdateTime = lastUpdateTime
     }
 
+    private static let tagRegex = try? NSRegularExpression(
+        pattern: #"\[(?:/?(?:info|title|code|qt|hr|download|preview)|To:\d+|rp\s+[^\]]+|qtmeta\s+[^\]]+|picon(?:name)?:\d+|download:\d+|preview\s+[^\]]+)\]"#,
+        options: []
+    )
+
     /// Strips Chatwork markup tags and collapses excess blank lines for compact preview display.
     static func formatBody(_ raw: String) -> String {
         var text = raw
@@ -115,8 +120,7 @@ struct MessagePreview: Equatable, Sendable {
         text = text.replacingOccurrences(of: "[toall]", with: "TO ALL")
 
         // Remove Chatwork markup tags such as [To:123], [rp aid=1 to=2-3], [qtmeta ...], [info], [/info], etc.
-        let tagPattern = #"\[(?:/?(?:info|title|code|qt|hr|download|preview)|To:\d+|rp\s+[^\]]+|qtmeta\s+[^\]]+|picon(?:name)?:\d+|download:\d+|preview\s+[^\]]+)\]"#
-        if let regex = try? NSRegularExpression(pattern: tagPattern, options: []) {
+        if let regex = tagRegex {
             let range = NSRange(text.startIndex..<text.endIndex, in: text)
             text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
         }

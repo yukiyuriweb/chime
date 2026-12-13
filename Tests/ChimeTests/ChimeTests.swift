@@ -317,6 +317,23 @@ struct ChimeTests {
         #expect(client.fetchCountByRoom[10] == 2)
         #expect(store.messagePreviews[10]?.body == "追記です")
 
+        // Tag-only message updates cache to empty preview and avoids repeated refetch.
+        client.rooms = [ChatworkRoom(roomId: 10, name: "General", type: "group", unreadNum: 4, mentionNum: 0, iconPath: nil, lastUpdateTime: 300)]
+        client.messageByRoom[10] = ChatworkMessage(
+            messageId: "3",
+            account: ChatworkMessageAccount(accountId: 9, name: "Alice", avatarImageURL: nil),
+            body: "[preview id=123 ht=150]",
+            sendTime: 300,
+            updateTime: 0
+        )
+        await store.refresh()
+        #expect(client.fetchCountByRoom[10] == 3)
+        #expect(store.messagePreviews[10]?.body == "")
+        #expect(store.messagePreviews[10]?.senderName == "")
+
+        await store.refresh()
+        #expect(client.fetchCountByRoom[10] == 3)
+
         // When room is read, its preview is pruned.
         client.rooms = []
         await store.refresh()
