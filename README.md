@@ -18,4 +18,4 @@ A minimal macOS menu bar app that monitors unread Chatwork rooms every minute an
 open ~/Applications/Chime.app
 ```
 
-Requires macOS 26 or later and Swift 6.2.
+Requires macOS 27 or later and Swift 6.4.
