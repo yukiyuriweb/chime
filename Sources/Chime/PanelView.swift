@@ -268,94 +268,13 @@ private struct NotificationRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                SourceAvatar(item: item, tint: sourceTint)
-                    .padding(.top, 2)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .top, spacing: 6) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 5) {
-                                Text(item.sourceDisplayName)
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(sourceTint)
-                                    .lineLimit(1)
-
-                                if let subtitle = item.subtitle, !subtitle.isEmpty {
-                                    Text("·")
-                                        .font(.caption2)
-                                        .foregroundStyle(.tertiary)
-                                    Text(subtitle)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                }
-
-                                Text("·")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
-                                Text(RelativeTimeFormatter.string(from: item.timestamp))
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-
-                            Text(item.title)
-                                .font(.callout.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(2)
-                                .truncationMode(.tail)
-                                .multilineTextAlignment(.leading)
-                        }
-
-                        Spacer(minLength: 4)
-
-                        HStack(spacing: 5) {
-                            if item.isHighPriority {
-                                Text(item.source == "chatwork" ? "To" : "!")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .glassEffect(.regular.tint(.red.opacity(0.78)), in: .capsule)
-                            }
-
-                            if item.count > 1 || item.source == "chatwork" {
-                                Text("\(item.count)")
-                                    .font(.system(.caption, design: .rounded).weight(.semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(item.isHighPriority ? .white : .primary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(
-                                        Capsule().fill(
-                                            item.isHighPriority
-                                                ? AnyShapeStyle(Color.orange.opacity(0.85))
-                                                : AnyShapeStyle(.primary.opacity(0.12))
-                                        )
-                                    )
-                            }
-                        }
-                    }
-
-                    if let bodyText = item.body, !bodyText.isEmpty {
-                        Text(bodyText)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(3)
-                            .truncationMode(.tail)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+            if item.url != nil {
+                Button(action: onSelect) {
+                    rowContent
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .contentShape(.rect)
-            .onTapGesture {
-                if item.url != nil {
-                    onSelect()
-                }
+                .buttonStyle(.plain)
+            } else {
+                rowContent
             }
 
             if item.isDismissible {
@@ -380,6 +299,93 @@ private struct NotificationRow: View {
         .onHover { h in
             withAnimation(.snappy(duration: 0.15)) { hovering = h }
         }
+    }
+
+    private var rowContent: some View {
+        HStack(alignment: .top, spacing: 10) {
+            SourceAvatar(item: item, tint: sourceTint)
+                .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(item.sourceDisplayName)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(sourceTint)
+                                .lineLimit(1)
+
+                            if let subtitle = item.subtitle, !subtitle.isEmpty {
+                                Text("·")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                Text(subtitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+
+                            Text("·")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                            Text(RelativeTimeFormatter.string(from: item.timestamp))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+
+                        Text(item.title)
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .truncationMode(.tail)
+                            .multilineTextAlignment(.leading)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    HStack(spacing: 5) {
+                        if item.isHighPriority {
+                            Text(item.source == "chatwork" ? "To" : "!")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .glassEffect(.regular.tint(.red.opacity(0.78)), in: .capsule)
+                        }
+
+                        if item.count > 1 || item.source == "chatwork" {
+                            Text("\(item.count)")
+                                .font(.system(.caption, design: .rounded).weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(item.isHighPriority ? .white : .primary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule().fill(
+                                        item.isHighPriority
+                                            ? AnyShapeStyle(Color.orange.opacity(0.85))
+                                            : AnyShapeStyle(.primary.opacity(0.12))
+                                    )
+                                )
+                        }
+                    }
+                }
+
+                if let bodyText = item.body, !bodyText.isEmpty {
+                    Text(bodyText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .truncationMode(.tail)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .contentShape(.rect)
     }
 }
 

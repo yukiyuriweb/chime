@@ -386,6 +386,7 @@ final class MonitorStore: ObservableObject {
         hasToken = false
         unreadRooms = []
         messagePreviews = [:]
+        lastUpdated = nil
         errorMessage = nil
     }
 }

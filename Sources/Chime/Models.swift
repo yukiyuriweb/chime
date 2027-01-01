@@ -189,7 +189,7 @@ struct NotificationItem: Codable, Identifiable, Equatable, Sendable {
 
     var url: URL? {
         guard let urlString, !urlString.isEmpty else { return nil }
-        if urlString.hasPrefix("/") {
+        if urlString.hasPrefix("/"), !urlString.hasPrefix("//") {
             return URL(fileURLWithPath: urlString)
         }
         guard let parsed = URL(string: urlString),

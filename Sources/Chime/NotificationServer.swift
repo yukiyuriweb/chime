@@ -151,11 +151,11 @@ final class NotificationServer: @unchecked Sendable {
             let listener = try NWListener(using: parameters)
             self.listener = listener
 
-            listener.stateUpdateHandler = { [weak self] state in
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
                 guard let self else { return }
                 switch state {
                 case .ready:
-                    let actualPort = listener.port?.rawValue ?? self.port
+                    let actualPort = listener?.port?.rawValue ?? self.port
                     self.onStateChange(true, actualPort, nil)
                 case .failed(let error):
                     self.onStateChange(false, nil, error.localizedDescription)

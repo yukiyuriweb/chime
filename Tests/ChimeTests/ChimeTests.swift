@@ -332,6 +332,14 @@ struct ChimeTests {
         )
         #expect(unsafeURLItem.url == nil)
 
+        let protocolRelativeItem = NotificationItem(
+            id: "unsafe:2",
+            source: "custom",
+            title: "Test",
+            urlString: "//example.com/path"
+        )
+        #expect(protocolRelativeItem.url == nil)
+
         let hugeCountItem = NotificationItem(
             id: "count:1",
             source: "custom",
