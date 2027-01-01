@@ -12,31 +12,45 @@ final class MonitorStore: ObservableObject {
 
     @Published private(set) var unreadRooms: [ChatworkRoom] = []
     @Published private(set) var messagePreviews: [Int: MessagePreview] = [:]
+    @Published private(set) var pushedItems: [NotificationItem] = []
     @Published private(set) var lastUpdated: Date?
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var hasToken: Bool
     @Published private(set) var isManualRefreshCoolingDown = false
-    @Published var showingSettings: Bool
+    @Published private(set) var isServerRunning = false
+    @Published private(set) var serverPort: UInt16 = NotificationServer.defaultPort
+    @Published private(set) var serverErrorMessage: String?
+    @Published var showingSettings = false
     @AppStorage var badgeCountModeRaw: String
 
     private let apiClient: any ChatworkAPIClientProtocol
     private let tokenStore: any TokenStoring
+    private let notificationStore: any NotificationStoring
+    private let serverPortConfig: UInt16
+    private var notificationServer: NotificationServer?
     private var pollTask: Task<Void, Never>?
     private var cooldownTask: Task<Void, Never>?
     private var wakeTask: Task<Void, Never>?
     private var wakeObserver: AnyCancellable?
     /// Bumped whenever a refresh starts; a refresh whose generation is no longer current discards its result.
     private var refreshGeneration = 0
+    /// Bumped whenever the local HTTP server is replaced so stale callbacks cannot overwrite current state.
+    private var serverGeneration = 0
 
     init(
         apiClient: any ChatworkAPIClientProtocol = ChatworkAPIClient(),
         tokenStore: any TokenStoring = KeychainStore(),
+        notificationStore: any NotificationStoring = FileNotificationStore(),
         defaults: UserDefaults = .standard,
+        serverPort: UInt16 = NotificationServer.defaultPort,
         startAutomatically: Bool = true
     ) {
         self.apiClient = apiClient
         self.tokenStore = tokenStore
+        self.notificationStore = notificationStore
+        self.serverPortConfig = serverPort
+        self.serverPort = serverPort
         self._badgeCountModeRaw = AppStorage(
             wrappedValue: BadgeCountMode.unreadMessages.rawValue,
             "badgeCountMode",
@@ -51,7 +65,7 @@ final class MonitorStore: ObservableObject {
             tokenExists = true
         }
         self.hasToken = tokenExists
-        self.showingSettings = !tokenExists
+        self.pushedItems = NotificationItem.sorted(notificationStore.load())
 
         if startAutomatically {
             startMonitoring()
@@ -66,16 +80,39 @@ final class MonitorStore: ObservableObject {
         }
     }
 
+    var chatworkItems: [NotificationItem] {
+        unreadRooms.map { room in
+            NotificationItem.fromChatworkRoom(room, preview: messagePreviews[room.roomId])
+        }
+    }
+
+    /// Unified, sorted list mixing all notification sources (pushed items + Chatwork rooms).
+    var allItems: [NotificationItem] {
+        NotificationItem.sorted(pushedItems + chatworkItems)
+    }
+
     var totalUnreadMessages: Int {
-        unreadRooms.reduce(0) { $0 + $1.unreadNum }
+        allItems.reduce(0) { $0 + $1.count }
     }
 
     var unreadRoomCount: Int {
         unreadRooms.count
     }
 
+    var totalItemCount: Int {
+        allItems.count
+    }
+
+    var hasDismissibleItems: Bool {
+        !pushedItems.isEmpty
+    }
+
     var hasAnyMention: Bool {
         unreadRooms.contains { $0.hasMention }
+    }
+
+    var hasAnyHighPriority: Bool {
+        allItems.contains { $0.isHighPriority }
     }
 
     var badgeCount: Int {
@@ -83,22 +120,53 @@ final class MonitorStore: ObservableObject {
         case .unreadMessages:
             return totalUnreadMessages
         case .unreadRooms:
-            return unreadRoomCount
+            return totalItemCount
         }
     }
 
     var menuBarBadgeText: String? {
         let count = badgeCount
         guard count > 0 else { return nil }
-        return hasAnyMention ? "\(count) (!)" : "\(count)"
+        return hasAnyHighPriority ? "\(count) (!)" : "\(count)"
     }
 
     func currentToken() -> String {
         (try? tokenStore.loadToken()) ?? ""
     }
 
+    // MARK: - Pushed Notifications
+
+    func receive(_ item: NotificationItem) {
+        if let existingIndex = pushedItems.firstIndex(where: { $0.id == item.id }) {
+            pushedItems[existingIndex] = item
+        } else {
+            pushedItems.append(item)
+        }
+        pushedItems = NotificationItem.sorted(pushedItems)
+        notificationStore.save(pushedItems)
+    }
+
+    @discardableResult
+    func dismissNotification(id: String) -> Bool {
+        guard let index = pushedItems.firstIndex(where: { $0.id == id }) else {
+            return false
+        }
+        pushedItems.remove(at: index)
+        notificationStore.save(pushedItems)
+        return true
+    }
+
+    func clearDismissibleNotifications() {
+        guard !pushedItems.isEmpty else { return }
+        pushedItems = []
+        notificationStore.save(pushedItems)
+    }
+
+    // MARK: - Lifecycle
+
     func startMonitoring() {
         stopMonitoring()
+        startServer()
 
         if hasToken {
             Task { await refresh() }
@@ -129,6 +197,10 @@ final class MonitorStore: ObservableObject {
     }
 
     func stopMonitoring() {
+        serverGeneration += 1
+        notificationServer?.stop()
+        notificationServer = nil
+        isServerRunning = false
         pollTask?.cancel()
         pollTask = nil
         cooldownTask?.cancel()
@@ -138,6 +210,48 @@ final class MonitorStore: ObservableObject {
         wakeObserver?.cancel()
         wakeObserver = nil
     }
+
+    private func startServer() {
+        serverGeneration += 1
+        let generation = serverGeneration
+        let handlers = NotificationServer.Handlers(
+            onList: { [weak self] in
+                guard let self else { return [] }
+                return await MainActor.run { self.pushedItems }
+            },
+            onReceive: { [weak self] item in
+                guard let self else { return }
+                await MainActor.run { self.receive(item) }
+            },
+            onDismiss: { [weak self] id in
+                guard let self else { return false }
+                return await MainActor.run { self.dismissNotification(id: id) }
+            },
+            onClearAll: { [weak self] in
+                guard let self else { return }
+                await MainActor.run { self.clearDismissibleNotifications() }
+            },
+            onHealthCount: { [weak self] in
+                guard let self else { return 0 }
+                return await MainActor.run { self.totalItemCount }
+            }
+        )
+
+        let server = NotificationServer(port: serverPortConfig, handlers: handlers) { [weak self] running, port, error in
+            Task { @MainActor [weak self] in
+                guard let self, generation == self.serverGeneration else { return }
+                self.isServerRunning = running
+                if let port {
+                    self.serverPort = port
+                }
+                self.serverErrorMessage = error
+            }
+        }
+        self.notificationServer = server
+        server.start()
+    }
+
+    // MARK: - Chatwork Source
 
     func manualRefresh() {
         guard !isLoading, !isManualRefreshCoolingDown, hasToken else { return }
@@ -164,7 +278,8 @@ final class MonitorStore: ObservableObject {
         do {
             guard let stored = try tokenStore.loadToken(), !stored.isEmpty else {
                 hasToken = false
-                showingSettings = true
+                unreadRooms = []
+                messagePreviews = [:]
                 return
             }
             token = stored
@@ -257,5 +372,21 @@ final class MonitorStore: ObservableObject {
         } catch {
             return error.localizedDescription
         }
+    }
+
+    func removeChatworkToken() {
+        do {
+            try tokenStore.deleteToken()
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        refreshGeneration += 1
+        isLoading = false
+        hasToken = false
+        unreadRooms = []
+        messagePreviews = [:]
+        lastUpdated = nil
+        errorMessage = nil
     }
 }

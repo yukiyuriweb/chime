@@ -19,11 +19,11 @@ struct ChimeApp: App {
 private struct MenuBarLabel: View {
     @ObservedObject var store: MonitorStore
 
-    /// Chatwork brand red (#F03748)
-    private static let chatworkRed = NSColor(srgbRed: 0.941, green: 0.216, blue: 0.282, alpha: 1.0)
+    private static let highPriorityColor = NSColor(srgbRed: 0.941, green: 0.216, blue: 0.282, alpha: 1.0)
+    private static let activeColor = NSColor.controlAccentColor
 
     private var symbolName: String {
-        if store.hasAnyMention {
+        if store.hasAnyHighPriority {
             return "bell.badge.fill"
         } else if store.badgeCount > 0 {
             return "bell.fill"
@@ -33,7 +33,9 @@ private struct MenuBarLabel: View {
     }
 
     var body: some View {
-        if store.badgeCount > 0, let coloredIcon = Self.tintedMenuBarIcon(symbolName: symbolName, color: Self.chatworkRed) {
+        if store.hasAnyHighPriority, let coloredIcon = Self.tintedMenuBarIcon(symbolName: symbolName, color: Self.highPriorityColor) {
+            Image(nsImage: coloredIcon)
+        } else if store.badgeCount > 0, let coloredIcon = Self.tintedMenuBarIcon(symbolName: symbolName, color: Self.activeColor) {
             Image(nsImage: coloredIcon)
         } else if let dimmedIcon = Self.dimmedTemplateIcon(symbolName: symbolName, alpha: 0.38) {
             Image(nsImage: dimmedIcon)
@@ -46,7 +48,7 @@ private struct MenuBarLabel: View {
         }
     }
 
-    /// Renders a subtle translucent template icon when there are no unread messages.
+    /// Renders a subtle translucent template icon when there are no pending notifications.
     private static func dimmedTemplateIcon(symbolName: String, alpha: CGFloat) -> NSImage? {
         let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
         guard let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
@@ -63,7 +65,7 @@ private struct MenuBarLabel: View {
         return rendered
     }
 
-    /// Renders a non-template NSImage so macOS menu bar preserves the brand red color.
+    /// Renders a non-template NSImage so macOS menu bar preserves the status color.
     private static func tintedMenuBarIcon(symbolName: String, color: NSColor) -> NSImage? {
         let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
             .applying(NSImage.SymbolConfiguration(paletteColors: [color, color]))
@@ -87,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         let alert = NSAlert()
         alert.messageText = String(localized: "Chime is running in the menu bar")
-        alert.informativeText = String(localized: "Click the bell icon in the menu bar to view unread Chatwork rooms.")
+        alert.informativeText = String(localized: "Click the bell icon in the menu bar to view your notifications.")
         alert.addButton(withTitle: String(localized: "OK"))
         alert.addButton(withTitle: String(localized: "Quit Chime"))
         NSApp.activate(ignoringOtherApps: true)

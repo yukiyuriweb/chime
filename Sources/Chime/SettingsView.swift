@@ -1,3 +1,4 @@
+import AppKit
 import ServiceManagement
 import SwiftUI
 
@@ -10,11 +11,17 @@ struct SettingsView: View {
     @State private var validationError: String?
     @State private var loginItemError: String?
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var copiedCurl = false
+
+    private var sampleCurl: String {
+        "curl -X POST http://127.0.0.1:\(store.serverPort)/notify -H 'Content-Type: application/json' -d '{\"source\":\"alpha\",\"title\":\"Report ready\",\"body\":\"US stocks updated\",\"priority\":\"high\"}'"
+    }
 
     var body: some View {
         VStack(spacing: 10) {
             headerCard
-            tokenCard
+            receiverCard
+            chatworkCard
             preferencesCard
         }
         .onAppear {
@@ -22,33 +29,25 @@ struct SettingsView: View {
             openAtLogin = SMAppService.mainApp.status == .enabled
             validationError = nil
             loginItemError = nil
+            copiedCurl = false
         }
     }
 
     private var headerCard: some View {
         HStack(spacing: 10) {
-            if store.hasToken {
-                Button {
-                    store.showingSettings = false
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.callout.weight(.semibold))
-                        .frame(width: 14, height: 14)
-                }
-                .buttonStyle(.glass)
-                .controlSize(.regular)
-                .help("Back")
+            Button {
+                store.showingSettings = false
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.callout.weight(.semibold))
+                    .frame(width: 14, height: 14)
             }
+            .buttonStyle(.glass)
+            .controlSize(.regular)
+            .help("Back")
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Settings")
-                    .font(.headline)
-                if !store.hasToken {
-                    Text("Enter your Chatwork API token to get started.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
+            Text("Settings")
+                .font(.headline)
 
             Spacer()
         }
@@ -58,11 +57,67 @@ struct SettingsView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
     }
 
-    private var tokenCard: some View {
+    private var receiverCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Local HTTP Receiver")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(store.isServerRunning ? Color.green : Color.orange)
+                        .frame(width: 7, height: 7)
+                    Text(store.isServerRunning ? "Running" : "Stopped")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            HStack {
+                Text("http://127.0.0.1:\(store.serverPort)/notify")
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                Spacer()
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(sampleCurl, forType: .string)
+                    copiedCurl = true
+                } label: {
+                    Text(copiedCurl ? "Copied" : "Copy curl")
+                        .font(.caption2.weight(.medium))
+                }
+                .buttonStyle(.glass)
+                .controlSize(.small)
+            }
+
+            Text("Accepts POST JSON from Alpha, Claude Code, Antigravity, or any local script.")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+    }
+
+    private var chatworkCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Chatwork API Token")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+            HStack {
+                Text("Chatwork Source (Optional)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if store.hasToken {
+                    Button("Disconnect") {
+                        store.removeChatworkToken()
+                        tokenInput = ""
+                        validationError = nil
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                }
+            }
 
             HStack(spacing: 6) {
                 Group {
@@ -137,8 +192,8 @@ struct SettingsView: View {
                     get: { store.badgeCountMode },
                     set: { store.badgeCountMode = $0 }
                 )) {
-                    Text("Unread Messages").tag(BadgeCountMode.unreadMessages)
-                    Text("Unread Rooms").tag(BadgeCountMode.unreadRooms)
+                    Text("Total Count").tag(BadgeCountMode.unreadMessages)
+                    Text("Items").tag(BadgeCountMode.unreadRooms)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
