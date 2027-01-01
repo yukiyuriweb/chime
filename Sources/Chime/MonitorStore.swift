@@ -381,6 +381,8 @@ final class MonitorStore: ObservableObject {
             errorMessage = error.localizedDescription
             return
         }
+        refreshGeneration += 1
+        isLoading = false
         hasToken = false
         unreadRooms = []
         messagePreviews = [:]

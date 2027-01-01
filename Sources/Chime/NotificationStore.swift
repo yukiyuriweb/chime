@@ -23,12 +23,24 @@ struct FileNotificationStore: NotificationStoring {
     }
 
     func load() -> [NotificationItem] {
-        guard let data = try? Data(contentsOf: fileURL) else {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            return []
+        }
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch {
+            Self.logger.error("Failed to read notifications file: \(error.localizedDescription, privacy: .public)")
             return []
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([NotificationItem].self, from: data)) ?? []
+        do {
+            return try decoder.decode([NotificationItem].self, from: data)
+        } catch {
+            Self.logger.error("Failed to decode notifications file: \(error.localizedDescription, privacy: .public)")
+            return []
+        }
     }
 
     func save(_ items: [NotificationItem]) {

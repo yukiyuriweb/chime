@@ -268,99 +268,108 @@ private struct NotificationRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            SourceAvatar(item: item, tint: sourceTint)
-                .padding(.top, 2)
+            HStack(alignment: .top, spacing: 10) {
+                SourceAvatar(item: item, tint: sourceTint)
+                    .padding(.top, 2)
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .top, spacing: 6) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 5) {
-                            Text(item.sourceDisplayName)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(sourceTint)
-                                .lineLimit(1)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .top, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 5) {
+                                Text(item.sourceDisplayName)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(sourceTint)
+                                    .lineLimit(1)
 
-                            if let subtitle = item.subtitle, !subtitle.isEmpty {
+                                if let subtitle = item.subtitle, !subtitle.isEmpty {
+                                    Text("·")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                    Text(subtitle)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                }
+
                                 Text("·")
                                     .font(.caption2)
                                     .foregroundStyle(.tertiary)
-                                Text(subtitle)
+                                Text(RelativeTimeFormatter.string(from: item.timestamp))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
-                                    .truncationMode(.tail)
                             }
 
-                            Text("·")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                            Text(RelativeTimeFormatter.string(from: item.timestamp))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                            Text(item.title)
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                                .truncationMode(.tail)
+                                .multilineTextAlignment(.leading)
                         }
 
-                        Text(item.title)
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(2)
+                        Spacer(minLength: 4)
+
+                        HStack(spacing: 5) {
+                            if item.isHighPriority {
+                                Text(item.source == "chatwork" ? "To" : "!")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .glassEffect(.regular.tint(.red.opacity(0.78)), in: .capsule)
+                            }
+
+                            if item.count > 1 || item.source == "chatwork" {
+                                Text("\(item.count)")
+                                    .font(.system(.caption, design: .rounded).weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(item.isHighPriority ? .white : .primary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        Capsule().fill(
+                                            item.isHighPriority
+                                                ? AnyShapeStyle(Color.orange.opacity(0.85))
+                                                : AnyShapeStyle(.primary.opacity(0.12))
+                                        )
+                                    )
+                            }
+                        }
+                    }
+
+                    if let bodyText = item.body, !bodyText.isEmpty {
+                        Text(bodyText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
                             .truncationMode(.tail)
                             .multilineTextAlignment(.leading)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    HStack(spacing: 5) {
-                        if item.isHighPriority {
-                            Text(item.source == "chatwork" ? "To" : "!")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .glassEffect(.regular.tint(.red.opacity(0.78)), in: .capsule)
-                        }
-
-                        if item.count > 1 || item.source == "chatwork" {
-                            Text("\(item.count)")
-                                .font(.system(.caption, design: .rounded).weight(.semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(item.isHighPriority ? .white : .primary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(
-                                    Capsule().fill(
-                                        item.isHighPriority
-                                            ? AnyShapeStyle(Color.orange.opacity(0.85))
-                                            : AnyShapeStyle(.primary.opacity(0.12))
-                                    )
-                                )
-                        }
-
-                        if item.isDismissible {
-                            Button(action: onDismiss) {
-                                Image(systemName: "checkmark")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 22, height: 22)
-                                    .background(Circle().fill(.primary.opacity(hovering ? 0.14 : 0.06)))
-                            }
-                            .buttonStyle(.plain)
-                            .help("Dismiss")
-                        }
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-
-                if let bodyText = item.body, !bodyText.isEmpty {
-                    Text(bodyText)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                        .truncationMode(.tail)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contentShape(.rect)
+            .onTapGesture {
+                if item.url != nil {
+                    onSelect()
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if item.isDismissible {
+                Button(action: onDismiss) {
+                    Image(systemName: "checkmark")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(.primary.opacity(hovering ? 0.14 : 0.06)))
+                }
+                .buttonStyle(.plain)
+                .help("Dismiss")
+                .padding(.top, 2)
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
@@ -368,12 +377,6 @@ private struct NotificationRow: View {
             RoundedRectangle(cornerRadius: 12)
                 .fill(.primary.opacity(hovering && item.url != nil ? 0.08 : (hovering ? 0.04 : 0)))
         )
-        .contentShape(.rect)
-        .onTapGesture {
-            if item.url != nil {
-                onSelect()
-            }
-        }
         .onHover { h in
             withAnimation(.snappy(duration: 0.15)) { hovering = h }
         }

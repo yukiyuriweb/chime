@@ -331,6 +331,22 @@ struct ChimeTests {
             urlString: "javascript:alert(1)"
         )
         #expect(unsafeURLItem.url == nil)
+
+        let hugeCountItem = NotificationItem(
+            id: "count:1",
+            source: "custom",
+            title: "Test",
+            count: Int.max
+        )
+        #expect(hugeCountItem.count == 9_999)
+
+        let prefixed = Data("IGNORE".utf8) + data
+        let slice = prefixed[6...]
+        guard case .request(let slicedReq) = HTTPRequestParser.parse(slice) else {
+            Issue.record("Expected parsed request from non-zero startIndex Data slice")
+            return
+        }
+        #expect(slicedReq.path == "/notify")
     }
 
     @MainActor

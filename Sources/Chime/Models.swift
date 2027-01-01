@@ -262,7 +262,7 @@ struct NotificationItem: Codable, Identifiable, Equatable, Sendable {
         self.iconURLString = iconURLString
         self.iconSymbol = iconSymbol
         self.priority = priority
-        self.count = max(1, count)
+        self.count = min(max(1, count), 9_999)
         self.timestamp = timestamp
         self.isDismissible = isDismissible
     }

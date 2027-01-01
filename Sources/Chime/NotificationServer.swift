@@ -93,7 +93,8 @@ enum HTTPRequestParser {
             contentLength = 0
         }
 
-        if contentLength > maxRequestBytes - headerEndRange.upperBound {
+        let headerEndOffset = buffer.distance(from: buffer.startIndex, to: headerEndRange.upperBound)
+        if contentLength > maxRequestBytes - headerEndOffset {
             return .invalid
         }
 
