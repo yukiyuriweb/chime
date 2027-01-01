@@ -142,6 +142,225 @@ enum BadgeCountMode: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
+// MARK: - Unified Notification Model
+
+enum NotificationPriority: String, Codable, Comparable, Sendable {
+    case normal
+    case high
+
+    private var sortRank: Int {
+        switch self {
+        case .normal: 0
+        case .high: 1
+        }
+    }
+
+    static func < (lhs: NotificationPriority, rhs: NotificationPriority) -> Bool {
+        lhs.sortRank < rhs.sortRank
+    }
+
+    init(parsing raw: String?) {
+        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "high", "urgent", "critical":
+            self = .high
+        default:
+            self = .normal
+        }
+    }
+}
+
+struct NotificationItem: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    let source: String
+    let title: String
+    let subtitle: String?
+    let body: String?
+    let urlString: String?
+    let iconURLString: String?
+    let iconSymbol: String?
+    let priority: NotificationPriority
+    let count: Int
+    let timestamp: Date
+    let isDismissible: Bool
+
+    var isHighPriority: Bool { priority == .high }
+
+    var url: URL? {
+        guard let urlString, !urlString.isEmpty else { return nil }
+        if urlString.hasPrefix("/") {
+            return URL(fileURLWithPath: urlString)
+        }
+        return URL(string: urlString)
+    }
+
+    var iconURL: URL? {
+        guard let iconURLString, !iconURLString.isEmpty else { return nil }
+        return URL(string: iconURLString)
+    }
+
+    var sourceDisplayName: String {
+        switch source.lowercased() {
+        case "chatwork":
+            return "Chatwork"
+        case "alpha":
+            return "Alpha"
+        case "claude-code", "claudecode", "claude":
+            return "Claude Code"
+        case "antigravity":
+            return "Antigravity"
+        default:
+            return source
+        }
+    }
+
+    var defaultSourceSymbol: String {
+        if let iconSymbol, !iconSymbol.isEmpty {
+            return iconSymbol
+        }
+        switch source.lowercased() {
+        case "chatwork":
+            return "bubble.left.and.bubble.right.fill"
+        case "alpha":
+            return "chart.line.uptrend.xyaxis"
+        case "claude-code", "claudecode", "claude":
+            return "terminal.fill"
+        case "antigravity":
+            return "sparkles"
+        default:
+            return "bell.fill"
+        }
+    }
+
+    init(
+        id: String,
+        source: String,
+        title: String,
+        subtitle: String? = nil,
+        body: String? = nil,
+        urlString: String? = nil,
+        iconURLString: String? = nil,
+        iconSymbol: String? = nil,
+        priority: NotificationPriority = .normal,
+        count: Int = 1,
+        timestamp: Date = Date(),
+        isDismissible: Bool = true
+    ) {
+        self.id = id
+        self.source = source
+        self.title = title
+        self.subtitle = subtitle
+        self.body = body
+        self.urlString = urlString
+        self.iconURLString = iconURLString
+        self.iconSymbol = iconSymbol
+        self.priority = priority
+        self.count = max(1, count)
+        self.timestamp = timestamp
+        self.isDismissible = isDismissible
+    }
+
+    static func fromChatworkRoom(_ room: ChatworkRoom, preview: MessagePreview?) -> NotificationItem {
+        let subtitle: String?
+        if let preview, room.type != "direct", !preview.senderName.isEmpty {
+            subtitle = preview.senderName
+        } else {
+            subtitle = nil
+        }
+
+        let fallbackSymbol: String
+        switch room.type {
+        case "direct": fallbackSymbol = "person.fill"
+        case "my": fallbackSymbol = "bookmark.fill"
+        default: fallbackSymbol = "person.2.fill"
+        }
+
+        let trimmedBody = preview?.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        return NotificationItem(
+            id: "chatwork:\(room.roomId)",
+            source: "chatwork",
+            title: room.name,
+            subtitle: subtitle,
+            body: (trimmedBody?.isEmpty == false) ? trimmedBody : nil,
+            urlString: room.roomURL?.absoluteString,
+            iconURLString: room.iconPath,
+            iconSymbol: fallbackSymbol,
+            priority: room.hasMention ? .high : .normal,
+            count: room.unreadNum,
+            timestamp: room.lastUpdateDate,
+            isDismissible: false
+        )
+    }
+
+    /// Sorts high-priority items first, then newest timestamp, then id for deterministic ordering.
+    static func sorted(_ items: [NotificationItem]) -> [NotificationItem] {
+        items.sorted { lhs, rhs in
+            if lhs.priority != rhs.priority {
+                return lhs.priority > rhs.priority
+            }
+            if lhs.timestamp != rhs.timestamp {
+                return lhs.timestamp > rhs.timestamp
+            }
+            return lhs.id < rhs.id
+        }
+    }
+}
+
+enum NotificationPayloadError: LocalizedError, Equatable, Sendable {
+    case missingTitle
+    case invalidJSON
+
+    var errorDescription: String? {
+        switch self {
+        case .missingTitle:
+            return "Field 'title' is required."
+        case .invalidJSON:
+            return "Invalid JSON payload."
+        }
+    }
+}
+
+struct IncomingNotificationPayload: Codable, Sendable {
+    let id: String?
+    let source: String?
+    let title: String?
+    let subtitle: String?
+    let body: String?
+    let url: String?
+    let priority: String?
+    let count: Int?
+    let timestamp: TimeInterval?
+
+    func toNotificationItem() throws -> NotificationItem {
+        let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmedTitle.isEmpty else {
+            throw NotificationPayloadError.missingTitle
+        }
+
+        let trimmedSource = source?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let normalizedSource = trimmedSource.isEmpty ? "custom" : trimmedSource.lowercased()
+
+        let trimmedID = id?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let resolvedID = trimmedID.isEmpty ? "\(normalizedSource):\(UUID().uuidString.lowercased())" : trimmedID
+
+        let trimmedSubtitle = subtitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedBody = body?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedURL = url?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return NotificationItem(
+            id: resolvedID,
+            source: normalizedSource,
+            title: trimmedTitle,
+            subtitle: (trimmedSubtitle?.isEmpty == false) ? trimmedSubtitle : nil,
+            body: (trimmedBody?.isEmpty == false) ? trimmedBody : nil,
+            urlString: (trimmedURL?.isEmpty == false) ? trimmedURL : nil,
+            priority: NotificationPriority(parsing: priority),
+            count: max(1, count ?? 1),
+            timestamp: timestamp.map { Date(timeIntervalSince1970: $0) } ?? Date(),
+            isDismissible: true
+        )
+    }
+}
+
 enum RelativeTimeFormatter {
     static func string(from date: Date, relativeTo now: Date = Date()) -> String {
         let elapsed = max(0, now.timeIntervalSince(date))

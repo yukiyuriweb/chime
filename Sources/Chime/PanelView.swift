@@ -17,42 +17,38 @@ struct PanelView: View {
                     if let errorMessage = store.errorMessage {
                         ErrorBannerCard(message: errorMessage)
                             .transition(.opacity.combined(with: .move(edge: .top)))
+                    } else if let serverError = store.serverErrorMessage {
+                        ErrorBannerCard(message: serverError)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                     }
 
-                    RoomsCard(
-                        rooms: store.unreadRooms,
-                        previews: store.messagePreviews,
-                        hasLoaded: store.lastUpdated != nil,
-                        isLoading: store.isLoading
-                    ) { room in
-                        openRoom(room)
-                    }
+                    NotificationsCard(
+                        items: store.allItems,
+                        isLoading: store.isLoading,
+                        onSelect: { item in openItem(item) },
+                        onDismiss: { item in store.dismissNotification(id: item.id) }
+                    )
                 }
 
                 FooterBar(
-                    onOpenChatwork: { openChatworkTop() },
+                    canClear: store.hasDismissibleItems && !store.showingSettings,
+                    onClearAll: { store.clearDismissibleNotifications() },
                     onQuit: { NSApp.terminate(nil) }
                 )
             }
         }
         .padding(12)
-        .frame(width: 380)
+        .frame(width: 400)
         .animation(.smooth(duration: 0.2), value: store.showingSettings)
         .animation(.smooth(duration: 0.2), value: store.errorMessage)
+        .animation(.smooth(duration: 0.2), value: store.serverErrorMessage)
     }
 
-    private func openRoom(_ room: ChatworkRoom) {
-        if let url = room.roomURL {
+    private func openItem(_ item: NotificationItem) {
+        if let url = item.url {
             NSWorkspace.shared.open(url)
+            dismiss()
         }
-        dismiss()
-    }
-
-    private func openChatworkTop() {
-        if let url = URL(string: "https://www.chatwork.com/") {
-            NSWorkspace.shared.open(url)
-        }
-        dismiss()
     }
 }
 
@@ -61,18 +57,21 @@ struct PanelView: View {
 private struct HeaderCard: View {
     @ObservedObject var store: MonitorStore
 
-    private var updatedLabel: String {
+    private var statusLabel: String {
+        if store.isServerRunning {
+            return String(format: ":%d", store.serverPort)
+        }
         guard let date = store.lastUpdated else {
-            return String(localized: "Not updated yet")
+            return String(localized: "Ready")
         }
         let time = date.formatted(date: .omitted, time: .shortened)
         return String(format: NSLocalizedString("%@ updated", comment: "Last updated timestamp"), time)
     }
 
     private var summaryUnit: String {
-        store.unreadRoomCount == 1
-            ? String(localized: "unread room")
-            : String(localized: "unread rooms")
+        store.totalItemCount == 1
+            ? String(localized: "notification")
+            : String(localized: "notifications")
     }
 
     var body: some View {
@@ -85,14 +84,21 @@ private struct HeaderCard: View {
                     Text("·")
                         .font(.caption)
                         .foregroundStyle(.tertiary)
-                    Text(updatedLabel)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+                    HStack(spacing: 4) {
+                        if store.isServerRunning {
+                            Circle()
+                                .fill(.green)
+                                .frame(width: 6, height: 6)
+                        }
+                        Text(statusLabel)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
                 }
 
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("\(store.unreadRoomCount)")
+                    Text("\(store.totalItemCount)")
                         .font(.system(size: 30, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .contentTransition(.numericText())
@@ -101,8 +107,8 @@ private struct HeaderCard: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
 
-                    if store.hasAnyMention {
-                        Text("To")
+                    if store.hasAnyHighPriority {
+                        Text("!")
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 7)
@@ -115,25 +121,27 @@ private struct HeaderCard: View {
             Spacer(minLength: 4)
 
             HStack(spacing: 6) {
-                Button {
-                    store.manualRefresh()
-                } label: {
-                    Group {
-                        if store.isLoading {
-                            ProgressView()
-                                .controlSize(.small)
-                                .frame(width: 14, height: 14)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.callout.weight(.medium))
-                                .frame(width: 14, height: 14)
+                if store.hasToken {
+                    Button {
+                        store.manualRefresh()
+                    } label: {
+                        Group {
+                            if store.isLoading {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .frame(width: 14, height: 14)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.callout.weight(.medium))
+                                    .frame(width: 14, height: 14)
+                            }
                         }
                     }
+                    .buttonStyle(.glass)
+                    .controlSize(.regular)
+                    .disabled(store.isLoading || store.isManualRefreshCoolingDown)
+                    .help("Refresh sources")
                 }
-                .buttonStyle(.glass)
-                .controlSize(.regular)
-                .disabled(store.isLoading || store.isManualRefreshCoolingDown)
-                .help("Refresh now")
 
                 Button {
                     store.showingSettings = true
@@ -151,7 +159,7 @@ private struct HeaderCard: View {
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
-        .animation(.smooth, value: store.unreadRoomCount)
+        .animation(.smooth, value: store.totalItemCount)
     }
 }
 
@@ -178,53 +186,45 @@ private struct ErrorBannerCard: View {
     }
 }
 
-// MARK: - Rooms List
+// MARK: - Notifications List
 
-private struct RoomsCard: View {
-    let rooms: [ChatworkRoom]
-    let previews: [Int: MessagePreview]
-    let hasLoaded: Bool
+private struct NotificationsCard: View {
+    let items: [NotificationItem]
     let isLoading: Bool
-    let onSelect: (ChatworkRoom) -> Void
+    let onSelect: (NotificationItem) -> Void
+    let onDismiss: (NotificationItem) -> Void
     @State private var listContentHeight: CGFloat = 0
 
-    private static let maxListHeight: CGFloat = 440
+    private static let maxListHeight: CGFloat = 460
 
     var body: some View {
         Group {
-            if !hasLoaded && rooms.isEmpty {
-                // Nothing fetched yet: don't claim the user is caught up.
-                Group {
-                    if isLoading {
-                        ProgressView("Loading unread rooms…")
-                            .controlSize(.small)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ContentUnavailableView {
-                            Label("Unread rooms not loaded", systemImage: "tray")
-                        } description: {
-                            Text("They will appear after the next successful refresh.")
-                        }
+            if items.isEmpty {
+                if isLoading {
+                    ProgressView("Refreshing…")
+                        .controlSize(.small)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
+                } else {
+                    ContentUnavailableView {
+                        Label("All caught up", systemImage: "checkmark.circle")
+                    } description: {
+                        Text("No unread notifications right now.")
                     }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-            } else if rooms.isEmpty {
-                ContentUnavailableView {
-                    Label("No unread messages", systemImage: "checkmark.circle")
-                } description: {
-                    Text("You're all caught up.")
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
             } else {
                 ScrollView {
                     VStack(spacing: 4) {
-                        ForEach(rooms) { room in
-                            RoomRow(room: room, preview: previews[room.roomId]) {
-                                onSelect(room)
-                            }
+                        ForEach(items) { item in
+                            NotificationRow(
+                                item: item,
+                                onSelect: { onSelect(item) },
+                                onDismiss: { onDismiss(item) }
+                            )
                         }
                     }
                     .padding(8)
@@ -245,116 +245,148 @@ private struct RoomsCard: View {
     }
 }
 
-private struct RoomRow: View {
-    let room: ChatworkRoom
-    let preview: MessagePreview?
-    let action: () -> Void
+private struct NotificationRow: View {
+    let item: NotificationItem
+    let onSelect: () -> Void
+    let onDismiss: () -> Void
     @State private var hovering = false
 
+    private var sourceTint: Color {
+        switch item.source.lowercased() {
+        case "chatwork":
+            return .red
+        case "alpha":
+            return .blue
+        case "claude-code", "claudecode", "claude":
+            return .orange
+        case "antigravity":
+            return .purple
+        default:
+            return .secondary
+        }
+    }
+
     var body: some View {
-        Button(action: action) {
-            HStack(alignment: .top, spacing: 10) {
-                RoomAvatar(url: room.iconURL, roomType: room.type)
-                    .padding(.top, 2)
+        HStack(alignment: .top, spacing: 10) {
+            SourceAvatar(item: item, tint: sourceTint)
+                .padding(.top, 2)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .center, spacing: 6) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(room.name)
-                                .font(.callout.weight(.medium))
-                                .foregroundStyle(.primary)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(item.sourceDisplayName)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(sourceTint)
                                 .lineLimit(1)
-                                .truncationMode(.tail)
 
-                            HStack(spacing: 4) {
-                                if let preview, room.type != "direct", !preview.senderName.isEmpty {
-                                    Text(preview.senderName)
-                                        .font(.caption2.weight(.medium))
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                    Text("·")
-                                        .font(.caption2)
-                                        .foregroundStyle(.tertiary)
-                                }
-
-                                Text(RelativeTimeFormatter.string(from: room.lastUpdateDate))
+                            if let subtitle = item.subtitle, !subtitle.isEmpty {
+                                Text("·")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                Text(subtitle)
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
+                                    .truncationMode(.tail)
                             }
+
+                            Text("·")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                            Text(RelativeTimeFormatter.string(from: item.timestamp))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
 
-                        Spacer(minLength: 4)
+                        Text(item.title)
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .truncationMode(.tail)
+                            .multilineTextAlignment(.leading)
+                    }
 
-                        HStack(spacing: 5) {
-                            if room.hasMention {
-                                Text("To")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .glassEffect(.regular.tint(.red.opacity(0.78)), in: .capsule)
-                            }
+                    Spacer(minLength: 4)
 
-                            Text("\(room.unreadNum)")
+                    HStack(spacing: 5) {
+                        if item.isHighPriority {
+                            Text(item.source == "chatwork" ? "To" : "!")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .glassEffect(.regular.tint(.red.opacity(0.78)), in: .capsule)
+                        }
+
+                        if item.count > 1 || item.source == "chatwork" {
+                            Text("\(item.count)")
                                 .font(.system(.caption, design: .rounded).weight(.semibold))
                                 .monospacedDigit()
-                                .foregroundStyle(room.hasMention ? .white : .primary)
+                                .foregroundStyle(item.isHighPriority ? .white : .primary)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(
                                     Capsule().fill(
-                                        room.hasMention
+                                        item.isHighPriority
                                             ? AnyShapeStyle(Color.orange.opacity(0.85))
                                             : AnyShapeStyle(.primary.opacity(0.12))
                                     )
                                 )
                         }
-                    }
 
-                    if let preview, !preview.body.isEmpty {
-                        Text(preview.body)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(3)
-                            .truncationMode(.tail)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
+                        if item.isDismissible {
+                            Button(action: onDismiss) {
+                                Image(systemName: "checkmark")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 22, height: 22)
+                                    .background(Circle().fill(.primary.opacity(hovering ? 0.14 : 0.06)))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Dismiss")
+                        }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let bodyText = item.body, !bodyText.isEmpty {
+                    Text(bodyText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .truncationMode(.tail)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(.primary.opacity(hovering ? 0.08 : 0))
-            )
-            .contentShape(.rect)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(.primary.opacity(hovering && item.url != nil ? 0.08 : (hovering ? 0.04 : 0)))
+        )
+        .contentShape(.rect)
+        .onTapGesture {
+            if item.url != nil {
+                onSelect()
+            }
+        }
         .onHover { h in
             withAnimation(.snappy(duration: 0.15)) { hovering = h }
         }
     }
 }
 
-private struct RoomAvatar: View {
-    let url: URL?
-    let roomType: String
-
-    private var fallbackSymbol: String {
-        switch roomType {
-        case "direct": "person.fill"
-        case "my": "bookmark.fill"
-        default: "person.2.fill"
-        }
-    }
+private struct SourceAvatar: View {
+    let item: NotificationItem
+    let tint: Color
 
     var body: some View {
         Group {
-            if let url {
+            if let url = item.iconURL {
                 AsyncImage(url: url) { phase in
                     switch phase {
                     case .success(let image):
@@ -375,10 +407,10 @@ private struct RoomAvatar: View {
 
     private var placeholder: some View {
         ZStack {
-            Circle().fill(.primary.opacity(0.1))
-            Image(systemName: fallbackSymbol)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Circle().fill(tint.opacity(0.16))
+            Image(systemName: item.defaultSourceSymbol)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(tint)
         }
     }
 }
@@ -386,13 +418,16 @@ private struct RoomAvatar: View {
 // MARK: - Footer
 
 private struct FooterBar: View {
-    let onOpenChatwork: () -> Void
+    let canClear: Bool
+    let onClearAll: () -> Void
     let onQuit: () -> Void
 
     var body: some View {
         HStack {
-            Button(action: onOpenChatwork) {
-                Label("Open Chatwork", systemImage: "arrow.up.forward.app")
+            if canClear {
+                Button(action: onClearAll) {
+                    Label("Clear pushed", systemImage: "checkmark.circle")
+                }
             }
 
             Spacer()

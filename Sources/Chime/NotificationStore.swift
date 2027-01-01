@@ -1,0 +1,45 @@
+import Foundation
+
+protocol NotificationStoring: Sendable {
+    func load() -> [NotificationItem]
+    func save(_ items: [NotificationItem])
+}
+
+struct FileNotificationStore: NotificationStoring {
+    let fileURL: URL
+
+    init(fileURL: URL = Self.defaultFileURL()) {
+        self.fileURL = fileURL
+    }
+
+    static func defaultFileURL() -> URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        return appSupport
+            .appendingPathComponent("Chime", isDirectory: true)
+            .appendingPathComponent("notifications.json")
+    }
+
+    func load() -> [NotificationItem] {
+        guard let data = try? Data(contentsOf: fileURL) else {
+            return []
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode([NotificationItem].self, from: data)) ?? []
+    }
+
+    func save(_ items: [NotificationItem]) {
+        do {
+            let directory = fileURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(items)
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            // Best-effort local persistence; keep in-memory state working.
+        }
+    }
+}

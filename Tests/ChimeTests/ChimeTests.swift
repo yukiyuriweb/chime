@@ -3,6 +3,23 @@ import Security
 import Testing
 @testable import Chime
 
+final class InMemoryNotificationStore: NotificationStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [NotificationItem]
+
+    init(items: [NotificationItem] = []) {
+        self.items = items
+    }
+
+    func load() -> [NotificationItem] {
+        lock.withLock { items }
+    }
+
+    func save(_ items: [NotificationItem]) {
+        lock.withLock { self.items = items }
+    }
+}
+
 struct MockTokenStore: TokenStoring {
     let token: String?
     func loadToken() throws -> String? { token }
@@ -141,6 +158,7 @@ struct ChimeTests {
         let store = MonitorStore(
             apiClient: MockAPIClient(roomsResult: .success(rooms)),
             tokenStore: MockTokenStore(token: "dummy-token"),
+            notificationStore: InMemoryNotificationStore(),
             defaults: isolatedDefaults(),
             startAutomatically: false
         )
@@ -159,6 +177,7 @@ struct ChimeTests {
         let store = MonitorStore(
             apiClient: MockAPIClient(roomsResult: .success([])),
             tokenStore: MockTokenStore(token: "dummy-token"),
+            notificationStore: InMemoryNotificationStore(),
             defaults: isolatedDefaults(),
             startAutomatically: false
         )
@@ -170,16 +189,134 @@ struct ChimeTests {
     }
 
     @MainActor
-    @Test("Shows settings directly on first launch when no token is stored")
-    func initialSettingsRouting() {
+    @Test("Opens directly in the unified inbox even when no Chatwork token is stored")
+    func initialInboxWithoutToken() {
         let store = MonitorStore(
             apiClient: MockAPIClient(),
             tokenStore: MockTokenStore(token: nil),
+            notificationStore: InMemoryNotificationStore(),
             defaults: isolatedDefaults(),
             startAutomatically: false
         )
         #expect(store.hasToken == false)
-        #expect(store.showingSettings == true)
+        #expect(store.showingSettings == false)
+    }
+
+    @MainActor
+    @Test("Mixes Chatwork and pushed notifications sorted by priority then newest timestamp")
+    func unifiedMixedSortingAndUpsert() async {
+        let rooms = [
+            ChatworkRoom(roomId: 1, name: "Chatwork Normal", type: "group", unreadNum: 3, mentionNum: 0, iconPath: nil, lastUpdateTime: 300),
+            ChatworkRoom(roomId: 2, name: "Chatwork Mention", type: "direct", unreadNum: 1, mentionNum: 1, iconPath: nil, lastUpdateTime: 100),
+        ]
+        let persistence = InMemoryNotificationStore()
+        let store = MonitorStore(
+            apiClient: MockAPIClient(roomsResult: .success(rooms)),
+            tokenStore: MockTokenStore(token: "dummy-token"),
+            notificationStore: persistence,
+            defaults: isolatedDefaults(),
+            startAutomatically: false
+        )
+        await store.refresh()
+
+        store.receive(NotificationItem(
+            id: "alpha:us-stock",
+            source: "alpha",
+            title: "US Stock Report",
+            priority: .high,
+            timestamp: Date(timeIntervalSince1970: 200)
+        ))
+        store.receive(NotificationItem(
+            id: "claude-code:task-1",
+            source: "claude-code",
+            title: "Build finished",
+            priority: .normal,
+            timestamp: Date(timeIntervalSince1970: 400)
+        ))
+
+        // High priority first (alpha 200, chatwork 100), then normal newest first (claude-code 400, chatwork 300).
+        #expect(store.allItems.map(\.id) == ["alpha:us-stock", "chatwork:2", "claude-code:task-1", "chatwork:1"])
+        #expect(store.totalItemCount == 4)
+        #expect(store.totalUnreadMessages == 6)
+
+        // Upserting same id updates instead of duplicating.
+        store.receive(NotificationItem(
+            id: "alpha:us-stock",
+            source: "alpha",
+            title: "US Stock Report v2",
+            priority: .normal,
+            timestamp: Date(timeIntervalSince1970: 500)
+        ))
+        #expect(store.pushedItems.count == 2)
+        #expect(store.allItems.first?.id == "chatwork:2")
+
+        // Dismiss removes only pushed item.
+        #expect(store.dismissNotification(id: "alpha:us-stock") == true)
+        #expect(store.dismissNotification(id: "chatwork:2") == false)
+        #expect(persistence.load().map(\.id) == ["claude-code:task-1"])
+
+        store.clearDismissibleNotifications()
+        #expect(store.pushedItems.isEmpty)
+        #expect(store.unreadRooms.count == 2)
+    }
+
+    @Test("Parses incoming notification payloads and validates required fields")
+    func incomingPayloadParsing() throws {
+        let payload = IncomingNotificationPayload(
+            id: "alpha:daily",
+            source: "Alpha",
+            title: "Dashboard Updated",
+            subtitle: "Macro",
+            body: "New snapshot available.",
+            url: "/Users/yuki/foundry/Alpha/outputs/report.html",
+            priority: "urgent",
+            count: nil,
+            timestamp: 1000
+        )
+        let item = try payload.toNotificationItem()
+        #expect(item.id == "alpha:daily")
+        #expect(item.source == "alpha")
+        #expect(item.sourceDisplayName == "Alpha")
+        #expect(item.priority == .high)
+        #expect(item.url?.isFileURL == true)
+        #expect(item.count == 1)
+        #expect(item.isDismissible == true)
+
+        let missingTitle = IncomingNotificationPayload(
+            id: nil,
+            source: "antigravity",
+            title: "   ",
+            subtitle: nil,
+            body: nil,
+            url: nil,
+            priority: nil,
+            count: nil,
+            timestamp: nil
+        )
+        #expect(throws: NotificationPayloadError.missingTitle) {
+            try missingTitle.toNotificationItem()
+        }
+    }
+
+    @Test("HTTPRequestParser handles complete, fragmented, and invalid requests")
+    func httpRequestParser() {
+        let body = #"{"source":"alpha","title":"Hi"}"#
+        let raw = "POST /notify?v=1 HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)"
+        let data = Data(raw.utf8)
+
+        guard case .request(let req) = HTTPRequestParser.parse(data) else {
+            Issue.record("Expected parsed request")
+            return
+        }
+        #expect(req.method == "POST")
+        #expect(req.path == "/notify")
+        #expect(String(data: req.body, encoding: .utf8) == body)
+
+        let partial = data.dropLast(3)
+        guard case .needMoreData = HTTPRequestParser.parse(Data(partial)) else {
+            Issue.record("Expected needMoreData for partial body")
+            return
+        }
     }
 
     @MainActor
@@ -188,6 +325,7 @@ struct ChimeTests {
         let store = MonitorStore(
             apiClient: MockAPIClient(roomsResult: .failure(ChatworkAPIError.rateLimited)),
             tokenStore: MockTokenStore(token: "dummy-token"),
+            notificationStore: InMemoryNotificationStore(),
             defaults: isolatedDefaults(),
             startAutomatically: false
         )
@@ -201,6 +339,7 @@ struct ChimeTests {
         let store = MonitorStore(
             apiClient: MockAPIClient(),
             tokenStore: FailingTokenStore(),
+            notificationStore: InMemoryNotificationStore(),
             defaults: isolatedDefaults(),
             startAutomatically: false
         )
@@ -218,6 +357,7 @@ struct ChimeTests {
         let store = MonitorStore(
             apiClient: GatedAPIClient(gate: gate, oldResult: .failure(ChatworkAPIError.unauthorized), newRooms: newRooms),
             tokenStore: MutableTokenStore(token: "old"),
+            notificationStore: InMemoryNotificationStore(),
             defaults: isolatedDefaults(),
             startAutomatically: false
         )
@@ -242,6 +382,7 @@ struct ChimeTests {
         let store = MonitorStore(
             apiClient: MockAPIClient(roomsResult: .failure(CancellationError())),
             tokenStore: MockTokenStore(token: "dummy-token"),
+            notificationStore: InMemoryNotificationStore(),
             defaults: isolatedDefaults(),
             startAutomatically: false
         )
@@ -291,6 +432,7 @@ struct ChimeTests {
         let store = MonitorStore(
             apiClient: client,
             tokenStore: MockTokenStore(token: "dummy-token"),
+            notificationStore: InMemoryNotificationStore(),
             defaults: isolatedDefaults(),
             startAutomatically: false
         )
@@ -352,6 +494,7 @@ struct ChimeTests {
                 messagesByRoom: [1: .failure(ChatworkAPIError.rateLimited)]
             ),
             tokenStore: MockTokenStore(token: "dummy-token"),
+            notificationStore: InMemoryNotificationStore(),
             defaults: isolatedDefaults(),
             startAutomatically: false
         )
