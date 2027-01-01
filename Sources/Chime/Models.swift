@@ -185,12 +185,20 @@ struct NotificationItem: Codable, Identifiable, Equatable, Sendable {
 
     var isHighPriority: Bool { priority == .high }
 
+    private static let allowedURLSchemes: Set<String> = ["http", "https", "file"]
+
     var url: URL? {
         guard let urlString, !urlString.isEmpty else { return nil }
         if urlString.hasPrefix("/") {
             return URL(fileURLWithPath: urlString)
         }
-        return URL(string: urlString)
+        guard let parsed = URL(string: urlString),
+              let scheme = parsed.scheme?.lowercased(),
+              Self.allowedURLSchemes.contains(scheme)
+        else {
+            return nil
+        }
+        return parsed
     }
 
     var iconURL: URL? {

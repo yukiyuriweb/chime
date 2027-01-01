@@ -317,6 +317,20 @@ struct ChimeTests {
             Issue.record("Expected needMoreData for partial body")
             return
         }
+
+        let hugeLength = Data("POST /notify HTTP/1.1\r\nContent-Length: \(Int.max)\r\n\r\n".utf8)
+        guard case .invalid = HTTPRequestParser.parse(hugeLength) else {
+            Issue.record("Expected invalid for overflowing Content-Length")
+            return
+        }
+
+        let unsafeURLItem = NotificationItem(
+            id: "unsafe:1",
+            source: "custom",
+            title: "Test",
+            urlString: "javascript:alert(1)"
+        )
+        #expect(unsafeURLItem.url == nil)
     }
 
     @MainActor

@@ -85,7 +85,7 @@ enum HTTPRequestParser {
 
         let contentLength: Int
         if let rawLength = headers["content-length"] {
-            guard let parsed = Int(rawLength), parsed >= 0 else {
+            guard let parsed = Int(rawLength), parsed >= 0, parsed <= maxRequestBytes else {
                 return .invalid
             }
             contentLength = parsed
@@ -93,7 +93,7 @@ enum HTTPRequestParser {
             contentLength = 0
         }
 
-        if headerEndRange.upperBound + contentLength > maxRequestBytes {
+        if contentLength > maxRequestBytes - headerEndRange.upperBound {
             return .invalid
         }
 
@@ -235,6 +235,11 @@ final class NotificationServer: @unchecked Sendable {
             return .json(items)
 
         case ("POST", "/notify"):
+            let contentType = request.headers["content-type"]?.lowercased() ?? ""
+            guard contentType.hasPrefix("application/json") else {
+                return .status(415, reason: "Unsupported Media Type", message: "Content-Type must be application/json.")
+            }
+
             let payload: IncomingNotificationPayload
             do {
                 payload = try JSONDecoder().decode(IncomingNotificationPayload.self, from: request.body)

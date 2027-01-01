@@ -35,6 +35,8 @@ final class MonitorStore: ObservableObject {
     private var wakeObserver: AnyCancellable?
     /// Bumped whenever a refresh starts; a refresh whose generation is no longer current discards its result.
     private var refreshGeneration = 0
+    /// Bumped whenever the local HTTP server is replaced so stale callbacks cannot overwrite current state.
+    private var serverGeneration = 0
 
     init(
         apiClient: any ChatworkAPIClientProtocol = ChatworkAPIClient(),
@@ -195,6 +197,7 @@ final class MonitorStore: ObservableObject {
     }
 
     func stopMonitoring() {
+        serverGeneration += 1
         notificationServer?.stop()
         notificationServer = nil
         isServerRunning = false
@@ -209,6 +212,8 @@ final class MonitorStore: ObservableObject {
     }
 
     private func startServer() {
+        serverGeneration += 1
+        let generation = serverGeneration
         let handlers = NotificationServer.Handlers(
             onList: { [weak self] in
                 guard let self else { return [] }
@@ -234,7 +239,7 @@ final class MonitorStore: ObservableObject {
 
         let server = NotificationServer(port: serverPortConfig, handlers: handlers) { [weak self] running, port, error in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, generation == self.serverGeneration else { return }
                 self.isServerRunning = running
                 if let port {
                     self.serverPort = port

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 protocol NotificationStoring: Sendable {
     func load() -> [NotificationItem]
@@ -6,6 +7,7 @@ protocol NotificationStoring: Sendable {
 }
 
 struct FileNotificationStore: NotificationStoring {
+    private static let logger = Logger(subsystem: "local.chime", category: "NotificationStore")
     let fileURL: URL
 
     init(fileURL: URL = Self.defaultFileURL()) {
@@ -39,7 +41,7 @@ struct FileNotificationStore: NotificationStoring {
             let data = try encoder.encode(items)
             try data.write(to: fileURL, options: .atomic)
         } catch {
-            // Best-effort local persistence; keep in-memory state working.
+            Self.logger.error("Failed to persist notifications: \(error.localizedDescription, privacy: .public)")
         }
     }
 }
