@@ -228,7 +228,7 @@ private struct NotificationsCard: View {
                         }
                     }
                     .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                     .onGeometryChange(for: CGFloat.self) { proxy in
                         proxy.size.height
                     } action: { newHeight in
@@ -236,11 +236,11 @@ private struct NotificationsCard: View {
                     }
                 }
                 .scrollIndicators(.never)
-                .frame(height: listContentHeight > 0 ? min(listContentHeight, Self.maxListHeight) : nil)
-                .frame(maxHeight: Self.maxListHeight)
+                .frame(height: listContentHeight > 0 ? min(listContentHeight, Self.maxListHeight) : nil, alignment: .top)
+                .frame(maxHeight: Self.maxListHeight, alignment: .top)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
     }
 }
